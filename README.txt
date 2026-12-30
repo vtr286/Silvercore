@@ -1,19 +1,55 @@
-SILVERCORE 0.2.0 — JRPG SANDBOX
+SILVERCORE 0.2.1 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
-1. Download this ZIP, extract it, and upload all six files inside
+1. Download this ZIP, extract it, and upload all nine files inside
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.2.0").
+2. Commit changes (e.g. "SilverCore v0.2.1").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.2.0. Open a NEW disposable test chat with function
+4. Verify version 0.2.1. Open a NEW disposable test chat with function
    calling enabled. Do not resume a prior in-memory sandbox encounter.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
+
+NEW: MOBILE COMBAT PANEL
+After starting an encounter, the panel opens automatically in that
+chat. Minimize to return to the chat, tap its launcher to reopen.
+See HP/MP meters, formation, statuses, turn order, controller,
+current eligible abilities and targets, affinity notes, and log.
+For a PLAYER turn: select an ability, target, then Execute. Single
+targets are selected automatically but still require Execute.
+This commits locally without any model/API request. A companion
+can instead be delegated for its current turn using the panel.
+For a GM turn: Prepare GM handoff writes a draft to the empty chat
+input and minimizes the panel. Review and press Send yourself.
+It includes the latest locally committed actions, round, actor,
+ledger and legal choices. No model is called automatically.
+Wait until generation finishes before using the panel again.
+The log contains committed chat and panel actions, status events,
+and delegation. The latest 30 entries are displayed; 150 retained.
+If the panel detects unsupported generation events, use chat tools.
+
+Optional Panel-only player actions: when checked, the model cannot
+resolve or delegate PLAYER turns via tools, even from a fresh chat
+message. Off by default to preserve normal text control. If using
+chat rather than the prepared handoff after a panel action, first
+ask SilverCoreState once: it reports the local commits and current
+state to reconcile narration. Never replay already committed actions.
+Drafts already in chat input are preserved. Rejected actions and
+stale panel clicks do not consume turns. This is not a persistent
+save system and does not change enemy AI or automatically run turns.
+
+First mobile check: run the start prompt below in a fresh sandbox
+chat. Use Prepare GM handoff, send it, wait for the next PLAYER.
+Select Shield Bash and Scout, then Execute. A1 should become the
+next actor without a new API request. Execute Mage Firebolt on Scout,
+then use the GM handoff to continue. Confirm GM stops at A2.
+If a provider stops mid-response, read State rather than repeating
+an already committed action. Do not retry blindly.
 
 NEW: REPORT MODES
 COMPACT (default): concise committed outcome, current authoritative
@@ -96,7 +132,8 @@ PARTY CONTROL MODES
 SOLO (default): V only. FULL_PARTY: all allies. HYBRID: V plus
 companionIds selected at start. Enemies always GM. Control never
 grants companion dialogue/personality/thought control.
-PLAYER requires a fresh explicit user message per controlled action.
+Chat-controlled PLAYER actions require a fresh explicit user message
+per controlled action; direct panel actions require a manual click.
 The boundary gate rejects same-message actions on newly reached
 PLAYER turns. It is not semantic proof of user intent.
 Explicit SilverCoreDelegate(round,actor,confirmation="DELEGATE_TURN")
@@ -135,6 +172,8 @@ equipment triggers, class/progression, recovery, revival, AOE,
 mixed components, persistent saves or campaign protection yet.
 No external network requests by this extension. Tool enforcement
 cannot guarantee AI calls or truthful narration. Verify actual results.
-39 automated tests pass using Node, including existing regressions,
-status mechanics, reporting modes and mocked ST tool registration.
-Live SillyTavern 1.19.1 compatibility of 0.2.0 not yet verified.
+40 automated Node tests pass (node --test tests.mjs panel-tests.mjs),
+including the 39 existing regression tests and a new mock DOM/host
+integration test. The browser rendering test could not run because
+Chromium was missing in the build environment. Live SillyTavern
+1.19.1 compatibility and mobile layout must still be verified.

@@ -1,7 +1,21 @@
 // SillyTavern sandbox integration. No campaign/Multihog writes or persistence.
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
+import { installPanel } from './panel.js';
 const sessions=new Map();
+let panel=null,generationBusy=false,safetyReady=false;
+const redraw=()=>panel?.refresh();
+function latestUserText(){
+  const chat=context().chat;if(!Array.isArray(chat))return '';
+  for(let i=chat.length-1;i>=0;i--)if(chat[i]?.is_user===true&&typeof chat[i].mes==='string')return chat[i].mes;
+  return '';
+}
+function busy(){
+  if(generationBusy)return true;
+  if(typeof document==='undefined')return false;
+  const stop=document.getElementById('mes_stop');
+  return Boolean(stop&&stop.getClientRects().length&&getComputedStyle(stop).visibility!=='hidden'&&getComputedStyle(stop).display!=='none');
+}
 const context=()=>globalThis.SillyTavern.getContext();
 function chatKey(){
   const ctx=context(),id=ctx.chatId??ctx.getCurrentChatId?.();
@@ -76,10 +90,116 @@ function response(r,report='COMPACT',read=false){
 function read(session,report='COMPACT'){
   return response({ok:true,state:session.battle.state(report==='DEBUG')},report,true);
 }
+function record(session,result,source,abilityName){
+  session.entries.push({kind:'ACTION',source,abilityName,result:briefResult(result.result),action:result.state.actions});
+  if(session.entries.length>150)session.entries.shift();
+  if(source==='PANEL')markLocal(session,session.entries.at(-1));
+}
+function recordDelegation(session,result,source){
+  session.entries.push({kind:'DELEGATE',source,round:result.state.round,actor:result.state.next});
+  if(session.entries.length>150)session.entries.shift();
+  if(source==='PANEL')markLocal(session,session.entries.at(-1));
+}
+function markLocal(session,entry){
+  session.pendingLocal.push(entry);
+  if(session.pendingLocal.length>30)session.pendingLocal.shift();
+  session.syncRequired=true;session.handoffDraft=null;
+}
+function clearSync(session){
+  session.syncRequired=false;session.pendingLocal=[];session.handoffDraft=null;
+}
+function reportState(session,report){
+  const r=read(session,report);
+  if(session.syncRequired){
+    r.localCommitted=session.pendingLocal;clearSync(session);redraw();
+  }
+  return r;
+}
+function syncGuard(session,before,args){
+  if(!session.syncRequired)return null;
+  if(session.handoffDraft&&latestUserText().trim()===session.handoffDraft.trim()){
+    clearSync(session);return null;
+  }
+  // An old prompt cannot silently drive a changed local battlefield.
+  // Read State publishes all pending local commits once and requires no action.
+  return {...response({...error('SYNC_REQUIRED','Panel changed battle. Read SilverCoreState once before continuing; never replay local actions.'),state:before},modeOf(args,session)),localCommitted:session.pendingLocal};
+}
+function panelView(){
+  const key=chatKey(),session=sessions.get(key);if(!session)return null;
+  return {key,state:session.battle.state(),entries:session.entries.slice(),busy:busy(),ready:safetyReady,panelOnly:session.panelOnly,syncRequired:session.syncRequired};
+}
+function validatePanel(req){
+  const key=chatKey(),session=sessions.get(key);
+  if(!session||key!==req.key)return {failure:error('CHAT_CHANGED','Chat changed. Open the current combat panel.')};
+  if(!safetyReady||busy())return {failure:error('GENERATION_BUSY','Wait until SillyTavern has finished generating.')};
+  const state=session.battle.state();
+  if(state.outcome)return {failure:error('BATTLE_OVER','Encounter has ended.')};
+  if(req.round!==state.round||req.actions!==state.actions||(req.actor??req.next)!==state.next||('controller' in req&&req.controller!==state.nextController))return {failure:error('STALE_PANEL','Combat changed. Select again from the current panel.')};
+  return {session,state};
+}
+function panelExecute(req){
+  const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(state.nextController!=='PLAYER')return error('NOT_PLAYER_TURN','This actor belongs to the GM.');
+  const ability=state.nextAbilities.find(a=>a.id===req.ability);
+  if(!ability?.targets.includes(req.target))return error('ILLEGAL_CHOICE','Choose a listed ability and target.');
+  const r=session.battle.act({round:req.round,actor:req.actor,ability:req.ability,target:req.target});
+  if(r.ok){record(session,r,'PANEL',ability.name);session.playerBoundaryKey=userMessageKey();redraw();}
+  return r.ok?{ok:true}:error(r.code,r.message);
+}
+function panelDelegate(req){
+  const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(state.nextController!=='PLAYER'||state.next===state.playerId)return error('NOT_DELEGATABLE','Only a controlled companion may be delegated.');
+  const r=session.battle.delegate({round:req.round,actor:req.actor});
+  if(r.ok){recordDelegation(session,r,'PANEL');session.playerBoundaryKey=userMessageKey();redraw();}
+  return r.ok?{ok:true}:error(r.code,r.message);
+}
+function panelLock(req){
+  const {failure,session}=validatePanel(req);if(failure)return failure;
+  if(typeof req.value!=='boolean')return error('INVALID_VALUE','Invalid input mode.');
+  session.panelOnly=req.value;session.playerBoundaryKey=userMessageKey();redraw();return {ok:true};
+}
+function localLine(entry){
+  if(entry.kind==='DELEGATE')return 'R'+entry.round+' '+entry.actor+' delegated this turn';
+  const r=entry.result;
+  return 'R'+r.round+' '+r.actor+' '+r.ability+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage:'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.events?.length?' | '+r.events.join('; '):'');
+}
+function panelHandoff(req){
+  const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(state.nextController!=='GM')return error('NOT_GM_TURN','Wait for the next GM turn.');
+  const input=document.getElementById('send_textarea');
+  if(!input||typeof input.value!=='string')return error('NO_CHAT_INPUT','Chat input unavailable. Type a request to read state and continue.');
+  if(input.value.trim())return error('DRAFT_EXISTS','Chat input already contains text. Send or clear it first.');
+  const local=session.pendingLocal.map(localLine);
+  const draft=['(OOC — SilverCore panel handoff. Sandbox only. Do not replay committed actions.',
+    ...(local.length?['Already committed locally: '+local.join(' / ')]:[]),
+    'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
+    'Ledger: '+state.ledger.replaceAll('\n','; '),
+    'Legal next: '+state.nextAbilities.map(a=>a.id+' -> '+a.targets.join(',')).join(' / '),
+    state.controlledAlive.length?'Continue only GM turns until PLAYER or end.':'I authorize continuing GM turns while all controlled actors are down; stop at any PLAYER turn or end.',
+    'Use tool results, stop at PLAYER, narrate only committed actions. No campaign writes.)'].join('\n');
+  session.handoffDraft=draft;
+  input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+  return {ok:true};
+}
+function connectPanel(){
+  if(typeof document==='undefined')return;
+  const {eventSource,event_types:t}=context();
+  safetyReady=Boolean(eventSource?.on&&t?.GENERATION_STARTED&&t?.GENERATION_ENDED);
+  if(safetyReady){
+    eventSource.on(t.GENERATION_STARTED,()=>{generationBusy=true;redraw();});
+    eventSource.on(t.GENERATION_ENDED,()=>{generationBusy=false;redraw();});
+    if(t.GENERATION_STOPPED)eventSource.on(t.GENERATION_STOPPED,()=>{generationBusy=false;redraw();});
+    if(t.CHAT_CHANGED)eventSource.on(t.CHAT_CHANGED,redraw);
+  }
+  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff});
+}
 function resolve(session,args){
   if(!session)return error('NO_SANDBOX','No sandbox in this chat.');
   const before=session.battle.state();
   const marker=userMessageKey();
+  const syncError=syncGuard(session,before,args);if(syncError)return syncError;
+  if(session.panelOnly&&before.nextController==='PLAYER'&&args.actor===before.next&&args.round===before.round)
+    return response({...error('PANEL_ONLY','Player turn locked to combat panel; do not call Act.'),state:before},modeOf(args,session));
   // Only block an otherwise current player turn; stale/out-of-order attempts still get engine errors.
   if(before.nextController==='PLAYER'&&args.actor===before.next&&args.round===before.round){
     if(!marker||marker===session.playerBoundaryKey){
@@ -87,7 +207,11 @@ function resolve(session,args){
     }
   }
   const r=session.battle.act(args);
-  if(r.ok&&r.state.nextController==='PLAYER')session.playerBoundaryKey=marker;
+  if(r.ok){
+    if(r.state.nextController==='PLAYER')session.playerBoundaryKey=marker;
+    record(session,r,'CHAT',before.nextAbilities.find(a=>a.id===args.ability)?.name??args.ability);
+    redraw();
+  }
   if(modeOf(args,session)==='DEBUG')r.state=session.battle.state(true);
   return response(r,modeOf(args,session));
 }
@@ -107,8 +231,8 @@ function register(){
       let battle;
       try{battle=createBattle(getScenario(scenario),{mode:controlMode,companionIds});}
       catch(e){return error('INVALID_CONTROL',e instanceof Error?e.message:'Invalid party control.');}
-      const session={battle,report:modes.includes(report)?report:'COMPACT',playerBoundaryKey:userMessageKey()};
-      sessions.set(key,session);
+      const session={battle,report:modes.includes(report)?report:'COMPACT',playerBoundaryKey:userMessageKey(),entries:[],pendingLocal:[],syncRequired:false,handoffDraft:null,panelOnly:false};
+      sessions.set(key,session);redraw();
       const result=read(session,session.report);
       // One-time stat overview so a compact start still provides tactical context.
       if(session.report==='COMPACT')result.intel=battle.state(true).actors.map(a=>a.id+': ATK '+a.atk+' MATK '+a.matk+' DEF '+a.def+' MDEF '+a.mdef+' SPD '+a.spd+' GRD '+a.grd+' WIS '+a.wis+(Object.keys(a.affinities).length?' '+JSON.stringify(a.affinities):'')+(Object.keys(a.susceptibilities).length?' '+JSON.stringify(a.susceptibilities):''));
@@ -119,11 +243,11 @@ function register(){
     name:'SilverCoreState',displayName:'SilverCore — Read State',
     description:'Read authoritative state without consuming a turn. report COMPACT, DETAILED (last math), DEBUG (all stats/abilities); details=true aliases DEBUG.',
     parameters:schema({details:{type:'boolean'},report:{type:'string',enum:modes}},[]),shouldRegister:()=>Boolean(current()),
-    action:asJSON(({details,report})=>current()?read(current(),details===true?'DEBUG':modeOf({report},current())):error('NO_SANDBOX','No sandbox in this chat.')),stealth:false,
+    action:asJSON(({details,report})=>current()?reportState(current(),details===true?'DEBUG':modeOf({report},current())):error('NO_SANDBOX','No sandbox in this chat.')),stealth:false,
   });
   registerFunctionTool({
     name:'SilverCoreAct',displayName:'SilverCore — Resolve Action',
-    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control.',
+    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control. Panel actions already committed; SYNC_REQUIRED means read State; PANEL_ONLY means wait for player tap.',
     parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'},report:{type:'string',enum:modes}},['round','actor','ability','target']),
     shouldRegister:()=>Boolean(current()),action:asJSON(args=>resolve(current(),args)),stealth:false,
   });
@@ -137,15 +261,18 @@ function register(){
       if(!session)return error('NO_SANDBOX','No sandbox in this chat.');
       const before=session.battle.state();
       const marker=userMessageKey();
+      const syncError=syncGuard(session,before,args);if(syncError)return syncError;
+      if(session.panelOnly)return response({...error('PANEL_ONLY','Delegate companions from the combat panel.'),state:before},session.report);
       if(args.confirmation!=='DELEGATE_TURN')return response({...error('CONFIRMATION_REQUIRED','Explicit user delegation required.'),state:before},session.report);
       if(!marker||marker===session.playerBoundaryKey)return response({...error('PLAYER_INPUT_REQUIRED','Wait for a fresh player message explicitly delegating this companion.'),state:before});
       const result=session.battle.delegate(args);
       if(session.report==='DEBUG')result.state=session.battle.state(true);
-      if(result.ok)session.playerBoundaryKey=marker;
+      if(result.ok){session.playerBoundaryKey=marker;recordDelegation(session,result,'CHAT');redraw();}
       return response(result,session.report,true);
     }),stealth:false,
   });
   console.info('[SilverCore] '+VERSION+' sandbox tools registered.');
+  try{connectPanel();}catch(e){console.warn('[SilverCore] Panel unavailable; chat tools still work',e);}
 }
 try{
   const ctx=context();
