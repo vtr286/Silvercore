@@ -144,6 +144,33 @@ test('mocked adapter, actual tool names, isolated chats and read-only state',asy
  ctx.chat.push({is_user:true,mes:'Healer heals V',send_date:'f5'});
  assert.equal((await call('SilverCoreAct',{round:1,actor:'A2',ability:'mending_light',target:'V'})).state.round,2);
  assert.equal((await call('SilverCoreState',{details:true})).state.actors.find(x=>x.id==='A1').controller,'PLAYER');
+ ctx.chatId='status';ctx.chat=[{is_user:true,mes:'Start STATUS',send_date:'s1'}];
+ const start=await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'STATUS',controlMode:'FULL_PARTY'});
+ assert.equal(start.state.version,'0.2.0');assert.ok(start.intel.some(x=>x.includes('STUN')));
+ assert.equal(start.state.nextAbilities.find(x=>x.id==='venom_bite').effects[0].status,'POISON');
+ ctx.chat.push({is_user:true,mes:'Continue',send_date:'s2'});
+ const poison=await call('SilverCoreAct',{round:1,actor:'E2',ability:'venom_bite',target:'V'});
+ assert.equal(poison.result.damage,5);assert.equal('hits' in poison.result,false);
+ assert.ok(poison.result.events.some(x=>x.includes('POISON potency 4')));
+ assert.equal('actors' in poison.state,false);
+ const detail=await call('SilverCoreState',{report:'DETAILED'});
+ assert.equal(detail.state.lastAction.hits[0].raw,22);
+ assert.equal('actors' in detail.state,false);
+ const debug=await call('SilverCoreState',{report:'DEBUG'});
+ assert.equal(debug.state.actors.find(x=>x.id==='V').statuses[0].potency,4);
+ assert.equal(debug.state.actions,1);
+ assert.equal((await call('SilverCoreAct',{round:1,actor:'E3',ability:'shadow_bolt',target:'V',report:'DEBUG'})).result.hits[0].damage,21);
+ assert.equal((await call('SilverCoreAct',{round:1,actor:'V',ability:'shield_bash',target:'E2'})).code,'PLAYER_INPUT_REQUIRED');
+ ctx.chat.push({is_user:true,mes:'Shield bash Scout',send_date:'s3'});
+ assert.equal((await call('SilverCoreAct',{round:1,actor:'V',ability:'shield_bash',target:'E2'})).state.next,'A1');
+ ctx.chat.push({is_user:true,mes:'Firebolt Scout',send_date:'s4'});
+ await call('SilverCoreAct',{round:1,actor:'A1',ability:'firebolt',target:'E2'});
+ await call('SilverCoreAct',{round:1,actor:'E1',ability:'attack',target:'V'});
+ ctx.chat.push({is_user:true,mes:'Renew V',send_date:'s5'});
+ const renew=await call('SilverCoreAct',{round:1,actor:'A2',ability:'renew',target:'V'});
+ assert.equal(renew.state.next,'E3');assert.ok(renew.result.events.some(x=>x.includes('R2 E2 SKIP STUN')));
+ assert.equal(renew.state.actions,6);
+
 
 });
 
@@ -205,4 +232,153 @@ test('downed primary does not prevent other controlled companions from acting',(
  const b=createBattle(c,{mode:'FULL_PARTY'});
  const x=action(b,1,'E2','attack','V');assert.equal(x.state.playerDown,true);assert.deepEqual(x.state.controlledAlive,['A1','A2']);
  const y=action(b,1,'E3','shadow_bolt','A1');assert.equal(y.state.next,'A1');assert.equal(y.state.nextController,'PLAYER');
+});
+
+const effect=(status,duration,extra={})=>({status,duration,condition:'ON_USE',...extra});
+const statusSkill=(id,targetSide,effects,spell=false)=>({id,name:id,kind:'STATUS',power:0,mpCost:0,proficiency:0,range:'MAGIC',targetSide,effects,spell});
+const active=(b,id,k)=>actor(b.state(),id).statuses.find(e=>e.status===k);
+const defendRemaining=(b,r)=>{while(b.state().round===r&&b.state().next){const id=b.state().next;assert.equal(action(b,r,id,'defend',id).ok,true);}};
+const simpleStatus=(edit)=>fixture('SMOKE',c=>{
+ const v=actor(c,'V'),e=actor(c,'E2');Object.assign(v,{hp:80,maxHP:100,atk:80,matk:80,wis:40});
+ Object.assign(e,{hp:200,maxHP:200,atk:0,def:0,mdef:0,grd:0});actor(c,'E1').hp=0;edit(c,v,e);
+});
+
+test('STATUS actual 3v3: poison, stun skip, regen and ordering',()=>{
+ const b=fixture('STATUS');
+ const bite=action(b,1,'E2','venom_bite','V');assert.equal(bite.result.damage,5);assert.equal(active(b,'V','POISON').potency,4);
+ action(b,1,'E3','shadow_bolt','V');
+ const bash=action(b,1,'V','shield_bash','E2');assert.equal(bash.result.damage,15);assert.equal(active(b,'E2','STUN').remaining,1);
+ action(b,1,'A1','firebolt','E2');action(b,1,'E1','attack','V');
+ const renew=action(b,1,'A2','renew','V');
+ assert.equal(renew.state.round,2);assert.equal(renew.state.next,'E3');
+ assert.equal(actor(renew.state,'V').hp,48); // 85 -5 -21 -13 -4 +6
+ assert.equal(actor(renew.state,'E2').hp,10);
+ assert.deepEqual(renew.result.events.filter(e=>e.type==='SKIP').map(e=>[e.round,e.actor]),[[2,'E2']]);
+ assert.equal(active(b,'E2','STUN'),undefined);
+ assert.equal(active(b,'V','POISON').remaining,1);
+ assert.equal(active(b,'V','REGEN').remaining,2);
+ assert.equal(renew.state.actions,6);
+});
+test('periodic potency snapshot, resistance, immunity and expiration',()=>{
+ const b=simpleStatus((c,v,e)=>{
+   v.abilities.push(statusSkill('poison','ENEMY',[effect('POISON',3,{stat:'MATK',coefficient:.3})]),statusSkill('empower','SELF',[effect('EMPOWER',2)]));
+   e.susceptibilities={POISON:'RESISTANT'};actor(c,'A1').abilities.push(statusSkill('regen','ALLY',[effect('REGEN',3,{flat:10})]));
+ });
+ action(b,1,'V','poison','E2');assert.equal(active(b,'E2','POISON').potency,12);
+ action(b,1,'E2','defend','E2');action(b,1,'A1','regen','V');
+ assert.equal(actor(b.state(),'E2').hp,188);assert.equal(actor(b.state(),'V').hp,90);
+ action(b,2,'V','empower','V');defendRemaining(b,2);
+ assert.equal(actor(b.state(),'E2').hp,176);assert.equal(actor(b.state(),'V').hp,100);
+ defendRemaining(b,3);assert.equal(actor(b.state(),'E2').hp,164);assert.equal(active(b,'E2','POISON'),undefined);
+ defendRemaining(b,4);assert.equal(actor(b.state(),'E2').hp,164);
+ const imm=simpleStatus((c,v,e)=>{v.abilities.push(statusSkill('poison','ENEMY',[effect('POISON',3,{flat:24})]));e.susceptibilities={POISON:'IMMUNE'};});
+ const x=action(imm,1,'V','poison','E2');assert.equal(active(imm,'E2','POISON'),undefined);assert.equal(x.result.events[0].reason,'IMMUNE');
+});
+test('duplicate status keeps strongest snapshot and longest duration, never adds potency',()=>{
+ const b=simpleStatus((c,v,e)=>v.abilities.push(statusSkill('strong','ENEMY',[effect('BURN',3,{flat:20})]),statusSkill('weak','ENEMY',[effect('BURN',4,{flat:10})])));
+ action(b,1,'V','strong','E2');defendRemaining(b,1);
+ action(b,2,'V','weak','E2');assert.equal(active(b,'E2','BURN').potency,20);assert.equal(active(b,'E2','BURN').remaining,4);
+ assert.equal(actor(b.state(),'E2').statuses.length,1);defendRemaining(b,2);assert.equal(actor(b.state(),'E2').hp,160);
+});
+test('round effects last through first full subsequent round and alter next speed sort',()=>{
+ const b=simpleStatus((c,v,e)=>{
+   v.spd=20;e.spd=18;actor(c,'A1').spd=16;
+   v.abilities.push(statusSkill('slow','ENEMY',[effect('SLOW',1)]));e.susceptibilities={SLOW:'RESISTANT'};
+ });
+ action(b,1,'V','slow','E2');assert.equal(actor(b.state(true),'E2').effectiveStats.spd,15);
+ assert.deepEqual(b.state().order,['V','E2','A1']);
+ defendRemaining(b,1);assert.deepEqual(b.state().order,['V','A1','E2']);assert.ok(active(b,'E2','SLOW'));
+ defendRemaining(b,2);assert.deepEqual(b.state().order,['V','E2','A1']);assert.equal(active(b,'E2','SLOW'),undefined);
+});
+test('stun does not retroactively consume a completed slot; immune and unsupported resistance',()=>{
+ const b=simpleStatus((c,v,e)=>{e.spd=99;v.abilities.push(statusSkill('stun','ENEMY',[effect('STUN',1)]));});
+ action(b,1,'E2','defend','E2');action(b,1,'V','stun','E2');
+ const x=action(b,1,'A1','defend','A1');
+ assert.equal(x.state.next,'V');assert.equal(x.result.events.find(e=>e.type==='SKIP').round,2);assert.equal(x.state.actions,3);
+ const immune=simpleStatus((c,v,e)=>{v.abilities.push(statusSkill('stun','ENEMY',[effect('STUN',1)]));e.susceptibilities={STUN:'IMMUNE'}});
+ assert.equal(action(immune,1,'V','stun','E2').result.events[0].reason,'IMMUNE');assert.equal(immune.state().next,'E2');
+ const resistant=simpleStatus((c,v,e)=>{v.abilities.push(statusSkill('stun','ENEMY',[effect('STUN',1)]));e.susceptibilities={STUN:'RESISTANT'}});
+ locked(resistant,1,'V','stun','E2','UNDEFINED_RESISTANCE');
+});
+test('sleep wakes only on HP damage; freeze explicit thaw',()=>{
+ for(const id of ['SLEEP','FREEZE']){
+  const b=simpleStatus((c,v,e)=>{
+   actor(c,'A1').spd=12;e.spd=10;v.abilities.push(statusSkill('disable','ENEMY',[effect(id,2)]));
+   if(id==='FREEZE')actor(c,'A1').abilities[0].thaw=true;
+  });
+  action(b,1,'V','disable','E2');assert.ok(active(b,'E2',id));
+  const x=action(b,1,'A1','firebolt','E2');assert.equal(active(b,'E2',id),undefined);assert.equal(x.state.next,'E2');
+ }
+});
+test('silence filters spell menu and keeps no-cost defend',()=>{
+ const b=simpleStatus((c,v,e)=>{v.abilities.push(statusSkill('silence','ENEMY',[effect('SILENCE',1)]));e.abilities[0].spell=true;});
+ action(b,1,'V','silence','E2');assert.deepEqual(b.state().nextAbilities.map(x=>x.id),['defend']);
+ locked(b,1,'E2','attack','V','SILENCED');assert.ok(action(b,1,'E2','defend','E2').ok);
+});
+test('ward blocks named poison, not other effects',()=>{
+ const b=simpleStatus((c,v,e)=>{
+   v.abilities.push(statusSkill('ward','SELF',[effect('WARD',2,{blocks:'POISON'})]));
+   e.abilities.push(statusSkill('curse','ENEMY',[effect('POISON',2,{flat:12}),effect('BURN',2,{flat:5})]));
+ });
+ action(b,1,'V','ward','V');const x=action(b,1,'E2','curse','V');
+ assert.equal(x.result.events[0].reason,'WARD');assert.equal(active(b,'V','POISON'),undefined);assert.ok(active(b,'V','BURN'));
+});
+test('barrier consumed individually after guard and defend; no negative damage',()=>{
+ const b=simpleStatus((c,v,e)=>{
+  v.def=6;v.grd=8;e.atk=20;e.abilities[0].hits=2;
+  v.abilities.push(statusSkill('barrier','SELF',[effect('BARRIER',2,{flat:15})]));
+ });
+ action(b,1,'V','barrier','V');const x=action(b,1,'E2','attack','V');
+ assert.deepEqual(x.result.hits.map(h=>[h.guard,h.barrier,h.damage]),[[4,10,0],[4,5,5]]);
+ assert.equal(active(b,'V','BARRIER'),undefined);assert.equal(actor(b.state(),'V').hp,75);
+});
+test('buffs/debuffs preserve base stats and use proper order, physical and magical categories',()=>{
+ const b=simpleStatus((c,v,e)=>{
+   v.abilities.push(statusSkill('buff','SELF',[effect('MIGHT',2),effect('PROTECT',2),effect('SHELL',2)]));
+   e.atk=40;e.matk=40;e.abilities.push(statusSkill('break','ENEMY',[effect('WEAKEN',2),effect('ARMOR_BREAK',2),effect('BLIND',2)]));
+ });
+ action(b,1,'V','buff','V');action(b,1,'E2','break','V');defendRemaining(b,1);
+ const vs=actor(b.state(true),'V');assert.equal(vs.atk,80);assert.equal(vs.effectiveStats.atk,75);
+ const x=action(b,2,'V','attack','E2');assert.equal(x.result.hits[0].attackStat,75);assert.equal(x.result.damage,56);
+});
+test('periodic defeat occurs before next round; clears combat statuses and rejects further calls',()=>{
+ const b=simpleStatus((c,v,e)=>{e.hp=10;v.abilities.push(statusSkill('poison','ENEMY',[effect('POISON',2,{flat:20})]));});
+ action(b,1,'V','poison','E2');defendRemaining(b,1);
+ assert.equal(b.state().outcome,'VICTORY');assert.equal(b.state().round,1);assert.ok(b.state().actors.every(a=>a.statuses.length===0));
+ locked(b,2,'V','attack','E2','BATTLE_OVER');
+});
+test('status data validation rejects missing duration, ambiguous potency and undocumented status',()=>{
+ for(const e of [{status:'POISON',condition:'ON_USE',flat:1},{...effect('POISON',1,{flat:1,stat:'ATK',coefficient:.2})},effect('UNKNOWN',1),effect('WARD',1)]){
+  assert.throws(()=>simpleStatus((c,v)=>v.abilities.push(statusSkill('bad','SELF',[e]))));
+ }
+});
+test('PROTECT and SHELL category-specific mitigation, BARRIER after Defend and guard',()=>{
+ for(const category of ['PHYSICAL','MAGICAL']){
+  const b=simpleStatus((c,v,e)=>{
+   v.def=6;v.mdef=6;v.grd=8;e.atk=30;e.matk=30;v.abilities.push(statusSkill('protection','SELF',[effect('PROTECT',2),effect('SHELL',2),effect('BARRIER',2,{flat:3})]));
+   e.abilities[0].category=category;e.abilities[0].element=category==='MAGICAL'?'FIRE':null;
+  });
+  action(b,1,'V','protection','V');const x=action(b,1,'E2','attack','V');
+  assert.equal(x.result.hits[0].modified,18);assert.equal(x.result.hits[0].guard,category==='PHYSICAL'?4:0);assert.equal(x.result.hits[0].barrier,3);
+  assert.equal(x.result.damage,category==='PHYSICAL'?11:15);
+ }
+});
+test('armor break and haste modify effective stats, not original stats',()=>{
+ const b=simpleStatus((c,v,e)=>{e.def=12;v.abilities.push(statusSkill('break','ENEMY',[effect('ARMOR_BREAK',2)]),statusSkill('haste','SELF',[effect('HASTE',2)]));});
+ action(b,1,'V','break','E2');assert.equal(actor(b.state(true),'E2').def,12);assert.equal(actor(b.state(true),'E2').effectiveStats.def,9);
+ defendRemaining(b,1);action(b,2,'V','haste','V');assert.equal(actor(b.state(true),'V').effectiveStats.spd,17);
+});
+test('sleep persists through barrier/zero damage; poison bypasses barrier and wakes sleeping actor',()=>{
+ const b=simpleStatus((c,v,e)=>{
+  v.abilities.push(statusSkill('sleep','ENEMY',[effect('SLEEP',2),effect('POISON',2,{flat:3}),effect('BARRIER',2,{flat:100})]));
+  actor(c,'A1').spd=12;e.spd=10;
+ });
+ action(b,1,'V','sleep','E2');const x=action(b,1,'A1','firebolt','E2');
+ assert.equal(x.result.damage,0);assert.ok(x.result.events.some(e=>e.type==='SKIP'&&e.actor==='E2'));
+ assert.ok(x.result.events.some(e=>e.type==='EXPIRE'&&e.status==='SLEEP'&&e.reason==='HP_DAMAGE'));
+ assert.equal(actor(b.state(),'E2').hp,197);
+});
+test('no effect applied on zero HP damage when trigger explicitly requires it',()=>{
+ const b=simpleStatus((c,v,e)=>{v.abilities[0].effects=[effect('POISON',2,{flat:5,condition:'ON_DAMAGE'})];e.affinities={SLASH:'IMMUNE'};});
+ const x=action(b,1,'V','attack','E2');assert.equal(x.result.damage,0);assert.equal(active(b,'E2','POISON'),undefined);
 });

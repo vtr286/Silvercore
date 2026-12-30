@@ -25,25 +25,56 @@ function userMessageKey(){
 const error=(code,message)=>({ok:false,code,message});
 const schema=(properties,required)=>({$schema:'http://json-schema.org/draft-04/schema#',type:'object',properties,required,additionalProperties:false});
 const asJSON=fn=>async args=>JSON.stringify(fn(args??{}));
-function compact(s,full=false,includeLast=false){
-  const {actors,lastAction,...rest}=s;
-  return {...rest,...(full?{actors}:{}),...(includeLast?{lastAction}:{})};
+// Compact payload = authoritative cursor, roster, legal choices, and concise events.
+// Full calculation traces remain accessible on demand; no changes to engine math.
+const modes=['COMPACT','DETAILED','DEBUG'];
+const modeOf=(args,session)=>modes.includes(args?.report)?args.report:session?.report??'COMPACT';
+function compact(s,read=false){
+  const nextAbilities=s.nextAbilities.map(b=>({
+    id:b.id,...(b.name!==b.id?{name:b.name}:{}),mpCost:b.mpCost,
+    ...(b.kind==='DAMAGE'?{power:b.power,type:b.category,affinity:b.element??b.form,...(b.hits>1?{hits:b.hits}:{}),...(b.proficiency?{proficiency:b.proficiency}:{})}:b.kind==='HEAL'?{healPower:b.power}:{}),
+    ...(b.effects?.length?{effects:b.effects.map(e=>({status:e.status,duration:e.duration,condition:e.condition,...(e.blocks?{blocks:e.blocks}:{}),...(e.stat?{stat:e.stat,coefficient:e.coefficient}:e.flat!==undefined?{flat:e.flat}:{}),...(e.cap!==undefined?{cap:e.cap}:{})}))}:{}),
+    targets:b.targets,...(b.targetNotes?{targetNotes:b.targetNotes}:{})
+  }));
+  return {round:s.round,next:s.next,nextController:s.nextController,actions:s.actions,
+    outcome:s.outcome,...(s.controlledAlive.length===0?{controlledAlive:[]}:{}),
+    ...(read?{sandbox:s.sandbox,version:s.version,encounter:s.encounter,opening:s.opening,formation:s.formation,order:s.order,done:s.done,pending:s.pending,skipped:s.skipped,controlMode:s.controlMode,controlledIds:s.controlledIds,delegatedActor:s.delegatedActor,playerDown:s.playerDown}:{}),
+    ledger:s.ledger,nextAbilities,...(s.unavailableAbilities.length?{unavailableAbilities:s.unavailableAbilities}:{})};
 }
-function instruction(s,failed=false,code=''){
-  if(s.outcome)return 'BATTLE ENDED: '+s.outcome+'. No more combat actions.';
-  const prefix=failed?'REJECTED ('+code+'): no action committed. ':'';
-  const next='ROUND '+s.round+' | NEXT '+s.next+' ('+s.nextController+') | '+s.actions+' actions committed. ';
-  if(s.nextController==='PLAYER')return prefix+next+(failed?'Do not advance. Ask for a legal player action if needed.':'Stop at this decision point. Only execute the action explicitly declared by the user for '+s.next+' in a fresh player message.');
-  if(s.controlledAlive.length===0)return prefix+next+'All player-controlled actors are down. Pause unless user authorizes NPC continuation.';
-  return prefix+next+'If continuing combat, resolve this NPC using one of nextAbilities and its listed targets. Do not advance or narrate uncommitted actions.';
+function briefEvent(e){
+  if(e.type==='TICK')return 'R'+e.round+' '+e.actor+' '+e.status+' '+e.hpBefore+'→'+e.hpAfter+' HP ('+e.remaining+' left)';
+  if(e.type==='SKIP')return 'R'+e.round+' '+e.actor+' SKIP '+e.statuses.join('+');
+  if(e.type==='END')return e.outcome;
+  if(e.type==='APPLY'||e.type==='REFRESH')return e.actor+' '+e.type+' '+e.status+(e.blocks?'('+e.blocks+')':'')+(e.potency!==undefined?' potency '+e.potency:'')+(e.remaining!==undefined?' x'+e.remaining:e.expiresRound!==undefined?' through R'+e.expiresRound:'');
+  return e.actor+' '+e.type+' '+e.status+' ('+e.reason+')';
 }
-function response(r,full=false,includeLast=false){
+function briefResult(r){
+  const o={round:r.round,actor:r.actor,ability:r.ability,target:r.target};
+  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter'])if(r[k]!==undefined)o[k]=r[k];
+  if(r.mpBefore!==r.mpAfter)o.mpAfter=r.mpAfter;
+  const affinity=r.hits?.[0]?.affinity;if(affinity&&affinity!=='NEUTRAL')o.affinity=affinity;
+  const absorbed=r.hits?.filter(h=>h.absorbed).reduce((sum,h)=>sum+h.effectiveHealing,0);if(absorbed!==undefined&&r.hits?.some(h=>h.absorbed))o.absorbedHealing=absorbed;
+  if(r.skipped?.length)o.skipped=r.skipped;
+  if(r.events?.length)o.events=r.events.map(briefEvent);
+  return o;
+}
+function instruction(s){
+  if(s.outcome)return 'STOP: '+s.outcome;
+  if(s.nextController==='PLAYER')return 'WAIT: fresh explicit player action for '+s.next;
+  if(s.controlledAlive.length===0)return 'WAIT: all controlled actors down; user must authorize NPC continuation';
+  return 'GM: choose listed action/target; sequentially continue until PLAYER or end';
+}
+function response(r,report='COMPACT',read=false){
   if(!r.state)return r;
   const {state,...rest}=r;
-  return {ok:r.ok,instruction:instruction(state,!r.ok,r.code),...rest,state:compact(state,full,includeLast)};
+  const {actors,lastAction,...detailed}=state;
+  return {ok:r.ok,instruction:instruction(state),...rest,
+    ...(r.result&&report==='COMPACT'?{result:briefResult(r.result)}:{}),
+    state:report==='COMPACT'?compact(state,read):{...detailed,...(report==='DEBUG'?{actors,...(read?{lastAction}:{})}:read?{lastAction}:{})}
+  };
 }
-function read(session,full=false){
-  return response({ok:true,state:session.battle.state(full)},full,true);
+function read(session,report='COMPACT'){
+  return response({ok:true,state:session.battle.state(report==='DEBUG')},report,true);
 }
 function resolve(session,args){
   if(!session)return error('NO_SANDBOX','No sandbox in this chat.');
@@ -52,49 +83,53 @@ function resolve(session,args){
   // Only block an otherwise current player turn; stale/out-of-order attempts still get engine errors.
   if(before.nextController==='PLAYER'&&args.actor===before.next&&args.round===before.round){
     if(!marker||marker===session.playerBoundaryKey){
-      return response({...error('PLAYER_INPUT_REQUIRED','Wait for a new player message declaring the current player-controlled actor’s action. The AI may not take their turn on its own.'),state:before});
+      return response({...error('PLAYER_INPUT_REQUIRED','Fresh player declaration required.'),state:before},modeOf(args,session));
     }
   }
   const r=session.battle.act(args);
   if(r.ok&&r.state.nextController==='PLAYER')session.playerBoundaryKey=marker;
-  return response(r);
+  if(modeOf(args,session)==='DEBUG')r.state=session.battle.state(true);
+  return response(r,modeOf(args,session));
 }
 function register(){
   const {registerFunctionTool}=context();
   if(typeof registerFunctionTool!=='function')throw new Error('Function-tool API unavailable');
   registerFunctionTool({
     name:'SilverCoreStart',displayName:'SilverCore — Start Sandbox',
-    description:'Start an isolated fixed test encounter only on explicit user request SILVERCORE_SANDBOX. SMOKE is a 2v2; PARTY is a 3v3. Select controlMode SOLO (default; primary actor only), FULL_PARTY (all allies), or HYBRID (primary actor plus specified allied companionIds). Enemies are always GM-controlled. Never start automatically or use this for actual campaign combat. Does not reset an existing session.',
-    parameters:schema({confirmation:{type:'string',enum:['SILVERCORE_SANDBOX']},scenario:{type:'string',enum:[...SCENARIO_IDS]},controlMode:{type:'string',enum:[...CONTROL_MODES]},companionIds:{type:'array',items:{type:'string'},uniqueItems:true,maxItems:2}},['confirmation','scenario']),
-    action:asJSON(({confirmation,scenario,controlMode='SOLO',companionIds=[]})=>{
+    description:'Start fixed noncanonical sandbox only on explicit confirmation SILVERCORE_SANDBOX. SMOKE=2v2, PARTY=3v3, STATUS=3v3 effects. SOLO=V, FULL_PARTY=all allies, HYBRID=V+companionIds. Default report COMPACT; DETAILED=math, DEBUG=full stats. Never reset or write campaign state.',
+    parameters:schema({confirmation:{type:'string',enum:['SILVERCORE_SANDBOX']},scenario:{type:'string',enum:[...SCENARIO_IDS]},controlMode:{type:'string',enum:[...CONTROL_MODES]},companionIds:{type:'array',items:{type:'string'},uniqueItems:true,maxItems:2},report:{type:'string',enum:modes}},['confirmation','scenario']),
+    action:asJSON(({confirmation,scenario,controlMode='SOLO',companionIds=[],report='COMPACT'})=>{
       if(confirmation!=='SILVERCORE_SANDBOX')return error('CONFIRMATION_REQUIRED','Explicit sandbox confirmation required.');
       const key=chatKey();
       if(!key)return error('NO_CHAT','Open a saved character chat before starting.');
-      if(sessions.has(key))return response({...error('ALREADY_STARTED','Sandbox is already running. State has not been reset.'),state:sessions.get(key).battle.state(true)},true);
-      if(!SCENARIO_IDS.includes(scenario))return error('UNKNOWN_SCENARIO','Choose SMOKE or PARTY.');
+      if(sessions.has(key))return response({...error('ALREADY_STARTED','Sandbox is already running. State has not been reset.'),state:sessions.get(key).battle.state()},'COMPACT',true);
+      if(!SCENARIO_IDS.includes(scenario))return error('UNKNOWN_SCENARIO','Choose SMOKE, PARTY or STATUS.');
       let battle;
       try{battle=createBattle(getScenario(scenario),{mode:controlMode,companionIds});}
       catch(e){return error('INVALID_CONTROL',e instanceof Error?e.message:'Invalid party control.');}
-      const session={battle,playerBoundaryKey:userMessageKey()};
+      const session={battle,report:modes.includes(report)?report:'COMPACT',playerBoundaryKey:userMessageKey()};
       sessions.set(key,session);
-      return read(session,true);
+      const result=read(session,session.report);
+      // One-time stat overview so a compact start still provides tactical context.
+      if(session.report==='COMPACT')result.intel=battle.state(true).actors.map(a=>a.id+': ATK '+a.atk+' MATK '+a.matk+' DEF '+a.def+' MDEF '+a.mdef+' SPD '+a.spd+' GRD '+a.grd+' WIS '+a.wis+(Object.keys(a.affinities).length?' '+JSON.stringify(a.affinities):'')+(Object.keys(a.susceptibilities).length?' '+JSON.stringify(a.susceptibilities):''));
+      return result;
     }),stealth:false,
   });
   registerFunctionTool({
     name:'SilverCoreState',displayName:'SilverCore — Read State',
-    description:'Read the exact authoritative sandbox state without changing it. The default is compact; set details=true for all stats and known ability lists. Use nextAbilities only for currently legal actions with explicitly listed targets. A read does not consume a turn.',
-    parameters:schema({details:{type:'boolean'}},[]),shouldRegister:()=>Boolean(current()),
-    action:asJSON(({details})=>current()?read(current(),details===true):error('NO_SANDBOX','No sandbox in this chat.')),stealth:false,
+    description:'Read authoritative state without consuming a turn. report COMPACT, DETAILED (last math), DEBUG (all stats/abilities); details=true aliases DEBUG.',
+    parameters:schema({details:{type:'boolean'},report:{type:'string',enum:modes}},[]),shouldRegister:()=>Boolean(current()),
+    action:asJSON(({details,report})=>current()?read(current(),details===true?'DEBUG':modeOf({report},current())):error('NO_SANDBOX','No sandbox in this chat.')),stealth:false,
   });
   registerFunctionTool({
     name:'SilverCoreAct',displayName:'SilverCore — Resolve Action',
-    description:'Execute exactly one action; follow state.next, round, nextAbilities and their listed targets. Use current nextController: PLAYER means wait for a new explicit user action for that actor; GM means independently select a legal action/target. SOLO controls primary V only; FULL_PARTY all allies; HYBRID listed allies plus V. All enemies ALWAYS GM. Tactical control never grants companion speech, thoughts or personality control. Never choose a PLAYER actor’s action or ask the user to select GM turns. When asked to continue, process GM turns individually until the next PLAYER decision or battle end; pause if all controlled actors down unless user authorizes NPC continuation. A rejected result is NOT an action: no turn, damage, resource change or narration. Read returned instruction and state; correct an NPC choice only with a listed legal action, never jump ahead or blindly retry. Never invent outcomes, stats, skills or tool calls. Report actual resolved actions and current ledger; rejected actions must not be narrated as successful. Sandbox only: no campaign tracker changes.',
-    parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'}},['round','actor','ability','target']),
+    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control.',
+    parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'},report:{type:'string',enum:modes}},['round','actor','ability','target']),
     shouldRegister:()=>Boolean(current()),action:asJSON(args=>resolve(current(),args)),stealth:false,
   });
   registerFunctionTool({
     name:'SilverCoreDelegate',displayName:'SilverCore — Delegate Companion Turn',
-    description:'Only if the user explicitly delegates the CURRENT player-controlled companion’s turn in a fresh user message. Never delegate the primary character or an enemy. Transfers that one turn to the GM without consuming it; use SilverCoreAct afterward to resolve the GM action. Future turns return to normal control mode. Never delegate automatically or to bypass player control.',
+    description:'Explicit fresh user delegation of current PLAYER companion only; never V/enemies. Transfers one turn to GM without consuming it; resolve with Act. Control restores automatically.',
     parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},confirmation:{type:'string',enum:['DELEGATE_TURN']}},['round','actor','confirmation']),
     shouldRegister:()=>{const s=current()?.battle.state();return Boolean(s&&s.nextController==='PLAYER'&&s.next!==s.playerId);},
     action:asJSON(args=>{
@@ -102,11 +137,12 @@ function register(){
       if(!session)return error('NO_SANDBOX','No sandbox in this chat.');
       const before=session.battle.state();
       const marker=userMessageKey();
-      if(args.confirmation!=='DELEGATE_TURN')return response({...error('CONFIRMATION_REQUIRED','Explicit user delegation required.'),state:before});
+      if(args.confirmation!=='DELEGATE_TURN')return response({...error('CONFIRMATION_REQUIRED','Explicit user delegation required.'),state:before},session.report);
       if(!marker||marker===session.playerBoundaryKey)return response({...error('PLAYER_INPUT_REQUIRED','Wait for a fresh player message explicitly delegating this companion.'),state:before});
       const result=session.battle.delegate(args);
+      if(session.report==='DEBUG')result.state=session.battle.state(true);
       if(result.ok)session.playerBoundaryKey=marker;
-      return response(result);
+      return response(result,session.report,true);
     }),stealth:false,
   });
   console.info('[SilverCore] '+VERSION+' sandbox tools registered.');

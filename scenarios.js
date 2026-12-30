@@ -26,7 +26,32 @@ const PARTY={
     actor('E3','Hexcaster','ENEMY',14,{row:'BACK',hp:55,maxHP:55,mp:20,maxMP:20,matk:24,def:5,mdef:10,affinities:{LIGHT:'WEAK'},abilities:[hit('shadow_bolt','Shadow Bolt','MAGICAL',1.2,4,null,'DARK','MAGIC')]}),
   ],
 };
-const catalog={SMOKE,PARTY};
+// Same original PARTY stats, but explicit additional skills and susceptibilities.
+const STATUS=structuredClone(PARTY);
+STATUS.name='3v3 status and mitigation test';
+const unit=id=>STATUS.actors.find(a=>a.id===id);
+const effect=(status,duration,condition='ON_USE',extra={})=>({status,duration,condition,...extra});
+const statusSkill=(id,name,mpCost,targetSide,effects,spell=true)=>({id,name,kind:'STATUS',power:0,proficiency:0,mpCost,targetSide,range:'MAGIC',spell,effects});
+unit('V').abilities.push(
+  {...hit('shield_bash','Shield Bash','PHYSICAL',.8,4,'BLUNT',null,'MELEE'),spell:false,effects:[effect('STUN',1,'ON_DAMAGE')]},
+  statusSkill('rally','Rally',3,'SELF',[effect('MIGHT',2)],false)
+);
+unit('A1').abilities.push(
+  {...hit('ember','Ember','MAGICAL',.6,3,null,'FIRE','MAGIC'),effects:[effect('BURN',2,'ON_DAMAGE',{stat:'MATK',coefficient:.3})]},
+  statusSkill('silence','Seal Magic',4,'ENEMY',[effect('SILENCE',1)]),
+  statusSkill('slow','Chill',3,'ENEMY',[effect('SLOW',2)])
+);
+unit('A2').abilities.push(
+  statusSkill('renew','Renew',4,'ALLY',[effect('REGEN',3,'ON_USE',{stat:'WIS',coefficient:.25})]),
+  statusSkill('barrier','Barrier',4,'ALLY',[effect('BARRIER',2,'ON_USE',{stat:'MATK',coefficient:1})]),
+  statusSkill('ward_poison','Poison Ward',3,'ALLY',[effect('WARD',2,'ON_USE',{blocks:'POISON'})]),
+  statusSkill('protect','Protect',3,'ALLY',[effect('PROTECT',2)]),
+  statusSkill('shell','Shell',3,'ALLY',[effect('SHELL',2)])
+);
+unit('E1').susceptibilities={STUN:'IMMUNE',BURN:'RESISTANT'};
+unit('E2').abilities.push({...hit('venom_bite','Venom Bite','PHYSICAL',1,0,'PIERCE',null,'MELEE'),effects:[effect('POISON',2,'ON_DAMAGE',{stat:'ATK',coefficient:.2})]});
+unit('E3').abilities.push(statusSkill('sleep','Sleep Hex',4,'ENEMY',[effect('SLEEP',1)]));
+const catalog={SMOKE,PARTY,STATUS};
 export const SCENARIO_IDS=Object.freeze(Object.keys(catalog));
 export function getScenario(id) {
   if(!Object.hasOwn(catalog,id)) throw new Error('Unknown scenario');

@@ -1,5 +1,5 @@
-// SilverCore 0.1.2: deterministic JRPG combat, sandbox only. No I/O.
-export const VERSION = '0.1.2';
+// SilverCore 0.2.0: deterministic JRPG combat, sandbox only. No I/O.
+export const VERSION = '0.2.0';
 const OPENINGS = ['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const AFFINITIES = { VERY_WEAK:150, WEAK:125, NEUTRAL:100, RESIST:75, VERY_RESIST:50, IMMUNE:0, ABSORB:100 };
 const FORMS = ['SLASH','PIERCE','BLUNT'];
@@ -28,14 +28,46 @@ function floorProduct(...values) {
 }
 const tier = p => [1,1.05,1.1,1.15,1.2][Math.floor(p/25)];
 const row = x => x==='FRONT'||x==='BACK';
-const ABILITY_COMMON = ['id','name','kind','mpCost','power','proficiency'];
+export const STATUS_IDS=Object.freeze(['POISON','BURN','BLEED','REGEN','PROTECT','SHELL','BLIND','SLOW','HASTE','WEAKEN','ARMOR_BREAK','MIGHT','EMPOWER','STUN','FREEZE','SLEEP','SILENCE','WARD','BARRIER']);
+const PERIODIC=['POISON','BURN','BLEED','REGEN'];
+const DENIAL=['STUN','FREEZE','SLEEP'];
+const PENALTIES=['BLIND','SLOW','WEAKEN','ARMOR_BREAK'];
+const FACTORS={PROTECT:.75,SHELL:.75,BLIND:.75,SLOW:.75,HASTE:1.25,WEAKEN:.75,ARMOR_BREAK:.75,MIGHT:1.25,EMPOWER:1.25};
+const potencyFields=['stat','coefficient','flat','cap'];
+const validDecimal=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100&&/^\d+(\.\d{1,4})?$/.test(String(v));
+function validateEffect(e,kind){
+  keys(e,['status','duration','condition',...potencyFields,'blocks'],'status effect');
+  assert(STATUS_IDS.includes(e.status)&&int(e.duration,1,20),'Invalid status or duration (1–20)');
+  assert(['ON_USE','ON_DAMAGE'].includes(e.condition)&&(e.condition!=='ON_DAMAGE'||kind==='DAMAGE'),'Invalid effect trigger');
+  const needsPotency=PERIODIC.includes(e.status)||e.status==='BARRIER';
+  const hasFlat=own(e,'flat'),hasStat=own(e,'stat')||own(e,'coefficient');
+  if(needsPotency){
+    assert(hasFlat!==hasStat,'Specify flat potency OR stat and coefficient');
+    if(hasFlat)assert(int(e.flat,0,1000000),'Invalid flat potency');
+    else assert(['ATK','MATK','WIS'].includes(e.stat)&&validDecimal(e.coefficient),'Invalid potency source');
+    if(own(e,'cap'))assert(int(e.cap,0,1000000),'Invalid potency cap');
+  }else assert(!potencyFields.some(k=>own(e,k)),'Unexpected potency field');
+  if(e.status==='WARD')assert(STATUS_IDS.includes(e.blocks)&&e.blocks!=='WARD','WARD must specify one named blocked status');
+  else assert(!own(e,'blocks'),'Only WARD accepts blocks');
+}
+const ABILITY_COMMON = ['id','name','kind','mpCost','power','proficiency','spell','effects','thaw'];
 function validateAbility(a) {
-  const extra=a?.kind==='DAMAGE'?['category','form','element','range','hits']:[];
+  const extra=a?.kind==='DAMAGE'?['category','form','element','range','hits']:a?.kind==='STATUS'?['targetSide','range']:[];
   keys(a,[...ABILITY_COMMON,...extra],'ability');
   assert(label(a.id)&&label(a.name)&&!['defend','reposition'].includes(a.id),'Invalid or reserved ability ID');
-  assert(['DAMAGE','HEAL'].includes(a.kind),'Unsupported ability kind (only DAMAGE/HEAL in 0.1.2)');
+  assert(['DAMAGE','HEAL','STATUS'].includes(a.kind),'Unsupported ability kind');
   assert(int(a.mpCost,0,1000000)&&int(a.proficiency,0,100),'Invalid MP cost/proficiency');
   assert(typeof a.power==='number'&&Number.isFinite(a.power)&&a.power>=0&&a.power<=100&&/^\d+(\.\d{1,4})?$/.test(String(a.power)),'Power must be a nonnegative decimal with <=4 places');
+  if(own(a,'spell'))assert(typeof a.spell==='boolean','spell must be boolean');
+  if(own(a,'thaw'))assert(typeof a.thaw==='boolean'&&a.kind==='DAMAGE','thaw is an explicit damaging-ability property');
+  if(own(a,'effects')){
+    assert(Array.isArray(a.effects)&&a.effects.length<=5,'Invalid effect list');
+    for(const e of a.effects)validateEffect(e,a.kind);
+  }
+  if(a.kind==='STATUS'){
+    assert(a.effects?.length>0&&['ALLY','ENEMY','SELF'].includes(a.targetSide)&&['MELEE','RANGED','MAGIC'].includes(a.range),'Invalid STATUS target or effects');
+    assert(typeof a.spell==='boolean','Status ability must declare spell or nonspell');
+  }
   if(a.kind==='DAMAGE') {
     assert(['PHYSICAL','MAGICAL'].includes(a.category),'Invalid damage category');
     assert(a.form===null||FORMS.includes(a.form),'Explicit form or null required');
@@ -51,7 +83,7 @@ function validateConfig(config) {
   assert(Array.isArray(config.actors)&&config.actors.length>=2&&config.actors.length<=6,'Use 2–6 actors');
   const ids=new Set();
   for(const a of config.actors) {
-    keys(a,['id','name','side','player','row','hp','maxHP','mp','maxMP','atk','matk','def','mdef','spd','per','grd','guardProficiency','wis','healBonus','affinities','abilities','defending'],'actor');
+    keys(a,['id','name','side','player','row','hp','maxHP','mp','maxMP','atk','matk','def','mdef','spd','per','grd','guardProficiency','wis','healBonus','affinities','abilities','defending','susceptibilities'],'actor');
     assert(label(a.id)&&label(a.name)&&!ids.has(a.id),'Invalid or duplicate actor ID'); ids.add(a.id);
     assert(['ALLY','ENEMY'].includes(a.side)&&typeof a.player==='boolean'&&(!a.player||a.side==='ALLY')&&row(a.row),'Invalid side/control/row');
     assert(int(a.maxHP,1,1000000)&&int(a.hp,0,a.maxHP)&&int(a.maxMP,0,1000000)&&int(a.mp,0,a.maxMP),'Invalid HP/MP');
@@ -59,6 +91,10 @@ function validateConfig(config) {
     assert(int(a.guardProficiency,0,100)&&typeof a.defending==='boolean','Missing guard proficiency/defending');
     assert(a.affinities&&typeof a.affinities==='object'&&!Array.isArray(a.affinities),'Explicit affinity map required');
     for(const [k,v] of Object.entries(a.affinities)) assert([...FORMS,...ELEMENTS].includes(k)&&own(AFFINITIES,v),'Invalid affinity');
+    if(own(a,'susceptibilities')){
+      keys(a.susceptibilities,STATUS_IDS,'susceptibilities');
+      for(const value of Object.values(a.susceptibilities))assert(['NORMAL','RESISTANT','IMMUNE'].includes(value),'Invalid status susceptibility');
+    }
     assert(Array.isArray(a.abilities)&&a.abilities.length<=30,'Explicit ability list required');
     const abilityIds=new Set();
     for(const b of a.abilities) { validateAbility(b); assert(!abilityIds.has(b.id),'Duplicate ability ID'); abilityIds.add(b.id); }
@@ -89,32 +125,110 @@ export function createBattle(config,control={}) {
   validateConfig(config);
   const c=clone(config);
   const actors=c.actors;
+  for(const a of actors){a.statuses=[];a.susceptibilities??={};}
   const byId=id=>actors.find(a=>a.id===id);
   const player=actors.find(a=>a.player);
   const policy=validateControl(actors,player,control);
   let delegatedActor=null;
   const controller=a=>a&&policy.ids.has(a.id)&&delegatedActor!==a.id?'PLAYER':'GM';
   let round=1,order=[],done=[],skipped=[],pending=[],outcome=null,actions=0,lastAction=null;
-  function enterTurn() {
-    // At the start of the actor's next turn, Defend expires before their decision.
-    if(pending.length) byId(pending[0]).defending=false;
+  const status=(a,id)=>a.statuses.find(e=>e.status===id);
+  const factor=(a,id)=>status(a,id)?.factor??1;
+  const effective=(a,stat)=>floorProduct(a[stat],...({atk:['WEAKEN','MIGHT'],matk:['EMPOWER'],def:['ARMOR_BREAK'],spd:['SLOW','HASTE']}[stat]??[]).map(id=>factor(a,id)));
+  const susceptibility=(a,id)=>a.susceptibilities[id]??'NORMAL';
+  const warded=(a,id)=>a.statuses.some(e=>e.status==='WARD'&&e.blocks===id);
+  const spell=b=>b.spell??(b.kind==='HEAL'||b.category==='MAGICAL');
+  const snapshot=(a,e)=>{
+    const amount=own(e,'flat')?e.flat:floorProduct(effective(a,e.stat.toLowerCase()),e.coefficient);
+    return Math.min(e.cap??Infinity,amount);
+  };
+  function remove(a,id,events,reason){
+    const removed=a.statuses.filter(e=>e.status===id);
+    a.statuses=a.statuses.filter(e=>e.status!==id);
+    for(const e of removed)events.push({type:'EXPIRE',actor:a.id,status:e.status,reason,...(e.blocks?{blocks:e.blocks}:{})});
   }
-  function newRound() {
+  function applyEffect(source,target,e,events){
+    const resistance=susceptibility(target,e.status);
+    if(warded(target,e.status)||resistance==='IMMUNE'){
+      events.push({type:'BLOCKED',actor:target.id,status:e.status,reason:warded(target,e.status)?'WARD':'IMMUNE'});return;
+    }
+    if(target.hp===0)return;
+    const entry={status:e.status};
+    if(PERIODIC.includes(e.status)||DENIAL.includes(e.status))entry.remaining=e.duration;
+    else entry.expiresRound=round+e.duration;
+    if(PERIODIC.includes(e.status)||e.status==='BARRIER'){
+      entry.potency=snapshot(source,e);
+      if(PERIODIC.includes(e.status)&&resistance==='RESISTANT')entry.potency=Math.floor(entry.potency/2);
+    }
+    if(own(FACTORS,e.status))entry.factor=resistance==='RESISTANT'&&PENALTIES.includes(e.status) ? .875 :FACTORS[e.status];
+    if(e.status==='WARD')entry.blocks=e.blocks;
+    const old=target.statuses.find(x=>x.status===e.status&&(e.status!=='WARD'||x.blocks===e.blocks));
+    if(old){
+      for(const k of ['remaining','expiresRound','potency'])if(own(entry,k))entry[k]=Math.max(entry[k],old[k]);
+      Object.assign(old,entry);
+    }else target.statuses.push(entry);
+    events.push({type:old?'REFRESH':'APPLY',actor:target.id,...entry});
+  }
+  function checkOutcome(events){
+    const allies=actors.some(a=>a.side==='ALLY'&&a.hp>0),enemies=actors.some(a=>a.side==='ENEMY'&&a.hp>0);
+    if(allies&&enemies)return false;
+    outcome=allies?'VICTORY':'DEFEAT';pending=[];delegatedActor=null;
+    for(const a of actors){a.defending=false;a.statuses=[];}
+    events.push({type:'END',outcome});return true;
+  }
+  function newRound(){
     const priority=a=>round===1&&c.opening==='PREEMPTIVE'?(a.side==='ALLY'?0:1):round===1&&c.opening==='AMBUSHED'?(a.side==='ENEMY'?0:1):0;
-    order=actors.filter(a=>a.hp>0).sort((a,b)=>priority(a)-priority(b)||b.spd-a.spd||b.per-a.per||actors.indexOf(a)-actors.indexOf(b)).map(a=>a.id);
-    pending=[...order]; done=[]; skipped=[]; delegatedActor=null; enterTurn();
+    order=actors.filter(a=>a.hp>0).sort((a,b)=>priority(a)-priority(b)||effective(b,'spd')-effective(a,'spd')||b.per-a.per||actors.indexOf(a)-actors.indexOf(b)).map(a=>a.id);
+    pending=[...order]; done=[]; skipped=[]; delegatedActor=null;
   }
-  newRound();
+  function endRound(events){
+    for(const a of actors){
+      if(a.hp===0)continue;
+      // Loss before regeneration; fixed keyword order, independent of application order.
+      for(const id of PERIODIC){
+        const e=status(a,id);
+        if(!e||a.hp===0)continue;
+        const before=a.hp;
+        a.hp=id==='REGEN'?Math.min(a.maxHP,a.hp+e.potency):Math.max(0,a.hp-e.potency);
+        e.remaining--;
+        events.push({type:'TICK',round,actor:a.id,status:id,potency:e.potency,hpBefore:before,hpAfter:a.hp,remaining:e.remaining});
+        if(a.hp<before)remove(a,'SLEEP',events,'HP_DAMAGE');
+        if(e.remaining===0)remove(a,id,events,'DURATION');
+      }
+    }
+    for(const a of actors)if(a.hp===0)a.statuses=[];
+    for(const a of actors)for(const e of [...a.statuses])if(e.expiresRound!==undefined&&e.expiresRound<=round){
+      a.statuses=a.statuses.filter(x=>x!==e);events.push({type:'EXPIRE',actor:a.id,status:e.status,reason:'DURATION',...(e.blocks?{blocks:e.blocks}:{})});
+    }
+  }
+  function advance(events){
+    // All disabled turns are consumed by the engine, never an AI tool call.
+    while(!outcome){
+      if(checkOutcome(events))return;
+      if(!pending.length){
+        endRound(events);if(checkOutcome(events))return;
+        round++;newRound();continue;
+      }
+      const a=byId(pending[0]);a.defending=false;
+      const blockers=a.statuses.filter(e=>DENIAL.includes(e.status));
+      if(!blockers.length)return;
+      pending.shift();skipped.push(a.id);
+      if(delegatedActor===a.id)delegatedActor=null;
+      events.push({type:'SKIP',round,actor:a.id,statuses:blockers.map(e=>e.status)});
+      for(const e of blockers){e.remaining--;if(e.remaining===0)remove(a,e.status,events,'DURATION');}
+    }
+  }
+  newRound();advance([]);
   function state(full=false) {
     const next=byId(pending[0]);
     const summaries=actors.map(a=>({
-      id:a.id,name:a.name,side:a.side,player:policy.ids.has(a.id),primary:a.id===player.id,controller:controller(a),hp:a.hp,maxHP:a.maxHP,mp:a.mp,maxMP:a.maxMP,row:a.row,defending:a.defending,
-      ...(full? {atk:a.atk,matk:a.matk,def:a.def,mdef:a.mdef,spd:a.spd,per:a.per,grd:a.grd,wis:a.wis,healBonus:a.healBonus,guardProficiency:a.guardProficiency,affinities:{...a.affinities},abilities:clone(a.abilities)}:{})
+      id:a.id,name:a.name,side:a.side,player:policy.ids.has(a.id),primary:a.id===player.id,controller:controller(a),hp:a.hp,maxHP:a.maxHP,mp:a.mp,maxMP:a.maxMP,row:a.row,defending:a.defending,statuses:clone(a.statuses),
+      ...(full? {atk:a.atk,matk:a.matk,def:a.def,mdef:a.mdef,spd:a.spd,per:a.per,grd:a.grd,wis:a.wis,healBonus:a.healBonus,guardProficiency:a.guardProficiency,affinities:{...a.affinities},susceptibilities:{...a.susceptibilities},effectiveStats:Object.fromEntries(['atk','matk','def','spd'].map(k=>[k,effective(a,k)])),abilities:clone(a.abilities)}:{})
     }));
     const menu=next?legalMenu(next):{available:[],unavailable:[]};
     return {sandbox:true,version:VERSION,encounter:c.name,round,opening:c.opening,openingActive:round===1,formation:c.formation,order:[...order],done:[...done],skipped:[...skipped],pending:[...pending],next:next?.id??null,nextController:next?controller(next):null,controlMode:policy.mode,controlledIds:[...policy.ids],delegatedActor,playerId:player.id,playerDown:player.hp===0,controlledAlive:actors.filter(a=>policy.ids.has(a.id)&&a.hp>0).map(a=>a.id),outcome,actions,actors:summaries,
       nextAbilities:menu.available,unavailableAbilities:menu.unavailable,
-      ledger:summaries.map(a=>a.id+' '+a.name+': '+a.hp+'/'+a.maxHP+' HP | '+a.mp+'/'+a.maxMP+' MP'+(a.hp===0?' | DOWN':a.defending?' | DEFENDING':'')+(c.formation?' | '+a.row:'')+' | '+a.controller).join('\n'),
+      ledger:summaries.map(a=>a.id+' '+a.name+': '+a.hp+'/'+a.maxHP+' HP | '+a.mp+'/'+a.maxMP+' MP'+(a.hp===0?' | DOWN':a.defending?' | DEFENDING':'')+(c.formation?' | '+a.row:'')+' | '+a.controller+(a.statuses.length?' | '+a.statuses.map(e=>e.status+(e.blocks?'('+e.blocks+')':'')+(e.potency!==undefined?':'+e.potency:'')+(e.remaining!==undefined?' x'+e.remaining:e.expiresRound!==undefined?' until R'+e.expiresRound:'' )).join(', '):'')).join('\n'),
       lastAction:lastAction?clone(lastAction):null};
   }
   function fail(code,message){return {ok:false,code,message,state:state()};}
@@ -132,7 +246,10 @@ export function createBattle(config,control={}) {
     const target=byId(targetId);
     if(!target||target.hp===0)return reject('ILLEGAL_TARGET','Target must be a living combatant.');
     if(b.kind==='DAMAGE'&&target.side===source.side || b.kind==='HEAL'&&target.side!==source.side)return reject('ILLEGAL_TARGET','Damage requires an opponent; healing requires an ally.');
-    if(b.kind==='DAMAGE'&&protectedRear(source,target,b))return reject('PROTECTED_REAR','Use a legal front target or ranged/magical ability.');
+    if(b.kind==='STATUS'&&(b.targetSide==='SELF'?target.id!==source.id:b.targetSide==='ALLY'?target.side!==source.side:target.side===source.side))return reject('ILLEGAL_TARGET','Status ability target side restriction.');
+    if(status(source,'SILENCE')&&spell(b))return reject('SILENCED','Cannot cast spells while silenced.');
+    if(b.effects?.some(e=>DENIAL.includes(e.status)&&susceptibility(target,e.status)==='RESISTANT'&&!warded(target,e.status)))return reject('UNDEFINED_RESISTANCE','Resistant turn denial requires an explicit encounter rule; no default stagger.');
+    if((b.kind==='DAMAGE'||b.kind==='STATUS')&&target.side!==source.side&&protectedRear(source,target,b))return reject('PROTECTED_REAR','Use a legal front target or ranged/magical ability.');
     if(source.mp<b.mpCost)return reject('INSUFFICIENT_MP','Action would exceed available MP.');
     return null;
   }
@@ -140,8 +257,17 @@ export function createBattle(config,control={}) {
     const available=[],unavailable=[];
     for(const ability of source.abilities) {
       const targets=actors.filter(t=>!validateChoice(source,ability.id,t.id)).map(t=>t.id);
-      if(targets.length)available.push({...clone(ability),targets});
-      else unavailable.push({id:ability.id,reason:source.mp<ability.mpCost?'INSUFFICIENT_MP':'NO_LEGAL_TARGET'});
+      if(targets.length){
+        const notes={};
+        for(const id of targets){
+          const t=byId(id),info=[];
+          if(ability.kind==='DAMAGE'){const a=passiveAffinity(t,ability);if(a.value!=='NEUTRAL')info.push(a.value);}
+          for(const e of ability.effects??[]){const r=susceptibility(t,e.status);if(warded(t,e.status))info.push(e.status+':WARD');else if(r!=='NORMAL')info.push(e.status+':'+r);}
+          if(info.length)notes[id]=info;
+        }
+        available.push({...clone(ability),targets,...(Object.keys(notes).length?{targetNotes:notes}:{})});
+      }
+      else unavailable.push({id:ability.id,reason:status(source,'SILENCE')&&spell(ability)?'SILENCED':source.mp<ability.mpCost?'INSUFFICIENT_MP':'NO_LEGAL_TARGET'});
     }
     available.push({id:'defend',name:'Defend',mpCost:0,targets:[source.id]});
     if(c.formation)available.push({id:'reposition',name:'Change row',mpCost:0,targets:[source.row==='FRONT'?'BACK':'FRONT']});
@@ -161,7 +287,7 @@ export function createBattle(config,control={}) {
     if(problem)return fail(problem.code,problem.message);
     const b=source.abilities.find(x=>x.id===abilityId);
     const target=byId(targetId);
-    const result={round,actor:actorId,ability:abilityId,target:targetId,mpBefore:source.mp,mpAfter:source.mp,hits:[],skipped:[]};
+    const result={round,actor:actorId,ability:abilityId,target:targetId,mpBefore:source.mp,mpAfter:source.mp,hits:[],skipped:[],events:[]};
     // All validation above is read-only. Below is a single synchronous commit.
     if(abilityId==='defend'){source.defending=true;result.defending=true;}
     else if(abilityId==='reposition'){result.rowBefore=source.row;source.row=targetId;result.rowAfter=source.row;}
@@ -176,16 +302,18 @@ export function createBattle(config,control={}) {
         result.healing=Number(BigInt(scaledBase)*BigInt(percent)/1000000n);
         target.hp=Math.min(target.maxHP,target.hp+result.healing);
         result.effectiveHealing=target.hp-result.hpBefore;
-      } else {
+      } else if(b.kind==='DAMAGE') {
         const a=passiveAffinity(target,b);
         const proficiency=tier(b.proficiency);
         const opening=round===1&&c.opening==='PREEMPTIVE'&&source.side==='ALLY'?1.25:1;
         for(let i=0;i<b.hits&&target.hp>0;i++) {
-          const attackStat=b.category==='PHYSICAL'?source.atk:source.matk;
-          const defenseStat=b.category==='PHYSICAL'?target.def:target.mdef;
+          const attackStat=effective(source,b.category==='PHYSICAL'?'atk':'matk');
+          const defenseStat=effective(target,b.category==='PHYSICAL'?'def':'mdef');
           const raw=floorProduct(attackStat,b.power);
           const net=Math.max(0,raw-defenseStat);
-          const modified=floorProduct(net,AFFINITIES[a.value]/100,proficiency,opening);
+          const outgoing=b.category==='PHYSICAL'?factor(source,'BLIND'):1;
+          const incoming=a.value==='ABSORB'?1:factor(target,b.category==='PHYSICAL'?'PROTECT':'SHELL');
+          const modified=floorProduct(net,AFFINITIES[a.value]/100,proficiency,opening,outgoing,incoming);
           const before=target.hp;
           const hit={hit:i+1,category:b.category,attackStat,defenseStat,raw,net,affinityKey:a.key,affinity:a.value,proficiency,opening,modified,hpBefore:before};
           if(a.value==='ABSORB') {
@@ -196,25 +324,29 @@ export function createBattle(config,control={}) {
             const reduced=target.defending?floorProduct(modified,0.5):modified;
             const effectiveGuard=b.category==='PHYSICAL'?floorProduct(target.grd,tier(target.guardProficiency)):0;
             const guard=Math.min(reduced,target.defending?effectiveGuard:Math.floor(effectiveGuard/2));
-            hit.afterDefend=reduced;hit.guard=guard;hit.damage=Math.max(0,reduced-guard);
+            hit.afterDefend=reduced;hit.guard=guard;hit.outgoing=outgoing;hit.incoming=incoming;
+            const barrier=status(target,'BARRIER');
+            const absorbed=barrier?Math.min(barrier.potency,reduced-guard):0;
+            if(barrier){barrier.potency-=absorbed;if(barrier.potency===0)remove(target,'BARRIER',result.events,'DEPLETED');}
+            hit.barrier=absorbed;hit.damage=Math.max(0,reduced-guard-absorbed);
             target.hp=Math.max(0,target.hp-hit.damage);hit.effectiveDamage=before-target.hp;
+            if(hit.effectiveDamage>0)remove(target,'SLEEP',result.events,'HP_DAMAGE');
           }
           hit.hpAfter=target.hp;result.hits.push(hit);
         }
         result.damage=result.hits.reduce((n,h)=>n+h.damage,0);
         result.effectiveDamage=result.hits.reduce((n,h)=>n+(h.effectiveDamage??0),0);
       }
+      if(b.thaw&&target.hp>0&&(result.effectiveDamage??0)>0)remove(target,'FREEZE',result.events,'THAW');
+      if(target.hp>0)for(const e of b.effects??[])if(e.condition==='ON_USE'||(result.effectiveDamage??0)>0)applyEffect(source,target,e,result.events);
+      if(target.hp===0)target.statuses=[];
       result.hpAfter=target.hp;result.defeated=target.hp===0;
     }
     done.push(pending.shift());
     if(delegatedActor===actorId)delegatedActor=null;
     result.skipped=pending.filter(id=>byId(id).hp===0);
     skipped.push(...result.skipped);pending=pending.filter(id=>byId(id).hp>0);
-    actions++;lastAction=clone(result);
-    const allies=actors.some(a=>a.side==='ALLY'&&a.hp>0),enemies=actors.some(a=>a.side==='ENEMY'&&a.hp>0);
-    if(!allies||!enemies){outcome=allies?'VICTORY':'DEFEAT';pending=[];delegatedActor=null;for(const a of actors)a.defending=false;}
-    else if(!pending.length){round++;newRound();}
-    else enterTurn();
+    actions++;advance(result.events);lastAction=clone(result);
     return {ok:true,result:clone(result),state:state()};
   }
   // Explicit tactical delegation applies only to the current companion slot.
