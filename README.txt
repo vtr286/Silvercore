@@ -1,19 +1,48 @@
-SILVERCORE 0.2.3 — JRPG SANDBOX
+SILVERCORE 0.3.1 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
-1. Download this ZIP, extract it, and upload all nine files inside
+1. Download this ZIP, extract it, and upload all twelve files inside
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.2.3").
+2. Commit changes (e.g. "SilverCore v0.3.1").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.2.3. Open a NEW disposable test chat with function
+4. Verify version 0.3.1. Open a NEW disposable test chat with function
    calling enabled. Do not resume a prior in-memory sandbox encounter.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
+
+NEW IN 0.3.1: COMBAT SAVES, CHECKPOINTS AND HELP
+SilverCore is a standalone JRPG sandbox. Saves are scoped to the
+current SillyTavern chat. Every committed move, delegation and
+checkpoint updates a deterministic journal, with an immediate
+browser backup and a SillyTavern chat-metadata save request.
+Reload the same chat and SilverCore reconstructs the battle,
+including the current actor, status durations and combat log.
+On local recovery, use Save again before changing devices.
+Use only one open combat tab/device at a time; a conflicting
+save branch is refused rather than silently merged. A server save
+request is not proof of durable storage; test by reopening the
+chat. Browser storage may be lost if site data is cleared.
+Version 0.2.x in-memory fights cannot be migrated automatically.
+
+The Combat saves section contains an automatic Encounter start
+checkpoint plus up to 11 manual checkpoints. Create checkpoint
+at any idle decision point. Restore requires confirmation and
+discards later combat actions and checkpoints, but NOT chat
+messages. The panel-only input preference stays as currently set.
+After restoring, the ledger is authoritative. Prepare GM handoff
+or read State to synchronize before allowing GM actions. Do not
+replay already committed actions. Journal limit: 1000 entries.
+
+Hover an ability/status/affinity note for explanations, or tap
+the adjacent information button or status chip (mobile friendly).
+Actor information includes stats, effective stats and affinities.
+Explanations are local; no model call is made for help or panel
+actions. Existing combat mechanics and fixed scenarios unchanged.
 
 NEW IN 0.2.3: GENERATION-LOCK RECOVERY
 When a generation-end event is missing, the panel now reconciles the
@@ -167,7 +196,7 @@ New disposable chat:
 (OOC — SILVERCORE_SANDBOX. Start scenario STATUS using
 SilverCoreStart with confirmation SILVERCORE_SANDBOX,
 controlMode FULL_PARTY and report COMPACT. Report actual result
-and stop. Do not update campaign trackers.)
+and stop.)
 For a reproducible status probe explicitly request:
 E2 uses venom_bite on V, then E3 uses shadow_bolt on V in Round 1;
 stop at V. Then say "I use Shield Bash on the Scout."
@@ -182,17 +211,16 @@ for Scout's skip. Verify actual events and cursor, not AI prose.
 To verify exact traces: call SilverCoreState(report="DEBUG"), stop.
 
 IMPORTANT
-No changes to Multihog, campaign trackers, API keys, character files,
-or existing campaign data. Only fixed sandbox fixtures (3v3 max).
-State is volatile browser memory per chat, not synced across devices.
-Refresh/restart discards it while chat logs may remain. No rollback;
-use a NEW chat after refresh. No real encounter import, loot,
-equipment triggers, class/progression, recovery, revival, AOE,
-mixed components, persistent saves or campaign protection yet.
-No external network requests by this extension. Tool enforcement
-cannot guarantee AI calls or truthful narration. Verify actual results.
-42 automated Node tests pass (node --test tests.mjs panel-tests.mjs),
-including 39 engine/adapter regressions and mock DOM/host checks for
-layout, stale generation lock recovery, and active-generation safety.
-The 0.2.2 panel was confirmed visible and movable on the user’s
-installation. The 0.2.3 lock recovery needs a live SillyTavern test.
+No changes to other extensions, character files or API keys.
+Only fixed sandbox fixtures (3v3 max). No real encounter import,
+loot, equipment triggers, class/progression, recovery, revival,
+AOE or mixed components yet.
+Local combat and tooltips do not make AI requests; server saves
+use SillyTavern itself. Tool enforcement cannot guarantee AI
+calls or truthful narration. Verify actual results.
+47 automated Node tests pass:
+  node --test tests.mjs panel-tests.mjs persistence-tests.mjs
+Including mock host/DOM checkpoint restoration and reload
+using server metadata. Live SillyTavern server durability,
+cross-device recovery and visual tooltip behavior still need
+testing on the actual installation.

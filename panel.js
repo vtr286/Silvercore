@@ -1,3 +1,4 @@
+import {abilityHelp,statusHelp,noteHelp,actorHelp} from './help.js';
 // SilverCore native sandbox panel. DOM only; no network, chat writes, or game math.
 const el=(tag,cls='',text='')=>{
   const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;
@@ -18,17 +19,17 @@ function meter(label,value,max,kind){
   bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(max||1));bar.setAttribute('aria-valuenow',String(value));
   const fill=el('div','sc-fill '+kind);fill.style.width=(max?Math.min(100,Math.max(0,value/max*100)):0)+'%';bar.append(fill);outer.append(bar);return outer;
 }
-function actorCard(a,s){
+function actorCard(a,s,info){
   const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':''));
-  const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));card.append(line);
+  const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
   const meta=el('div','sc-unit-meta');meta.append(el('span','',s.formation?a.row:'') ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);
   card.append(meter('HP',a.hp,a.maxHP,a.hp/a.maxHP<=.25?'sc-low':'sc-hp'));
   if(a.maxMP>0)card.append(meter('MP',a.mp,a.maxMP,'sc-mp'));
   const effects=el('div','sc-statuses');
-  if(a.hp===0)effects.append(el('span','sc-status sc-bad','DOWN'));
+  if(a.hp===0)effects.append(info('DOWN',statusHelp({status:'DOWN'}),'sc-status sc-bad'));
   else{
-    if(a.defending)effects.append(el('span','sc-status sc-good','DEFEND'));
-    for(const e of a.statuses??[])effects.append(el('span','sc-status '+(['REGEN','BARRIER','WARD','PROTECT','SHELL','MIGHT','EMPOWER','HASTE'].includes(e.status)?'sc-good':'sc-bad'),statusLabel(e)));
+    if(a.defending)effects.append(info('DEFEND',statusHelp({status:'DEFEND'}),'sc-status sc-good'));
+    for(const e of a.statuses??[])effects.append(info(statusLabel(e),statusHelp(e),'sc-status '+(['REGEN','BARRIER','WARD','PROTECT','SHELL','MIGHT','EMPOWER','HASTE'].includes(e.status)?'sc-good':'sc-bad')));
   }
   if(effects.childElementCount)card.append(effects);
   return card;
@@ -131,22 +132,34 @@ export function installPanel(bridge){
   const panel=el('section','sc-panel');panel.setAttribute('aria-label','SilverCore combat');panel.hidden=true;
   root.append(launcher,panel);document.body.append(root);
   const layout=attachLayout(root,panel);
-  let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true;
+  let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true,saveOpen=false;
+  const help=el('section','sc-help-popup');help.hidden=true;help.setAttribute('role','dialog');help.setAttribute('aria-label','SilverCore information');root.append(help);
+  function closeHelp(){help.hidden=true;}
+  function info(title,body,cls='sc-info'){
+    const b=button(cls==='sc-info'?'ⓘ':title,cls,()=>{
+      help.replaceChildren();const head=el('div','sc-help-head');head.append(el('strong','',title),button('Close','sc-quiet',closeHelp));help.append(head,el('div','sc-help-body',body));help.hidden=false;
+      const r=b.getBoundingClientRect?.(),h=globalThis.window?.innerHeight??700,w=globalThis.window?.innerWidth??400;
+      help.style.left=Math.max(7,Math.min(r?.left??15,w-Math.min(340,w-14)-7))+'px';
+      help.style.top=Math.max(7,Math.min(r?.bottom??15,h-Math.min(300,h-14)-7))+'px';
+    });b.title=body;b.setAttribute('aria-label','Details: '+title);return b;
+  }
   function refresh(){render(false);}
   function render(force=false){
     const view=bridge.view();
-    if(!view){layout.show(false);root.hidden=true;open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;return;}
-    const {key,state:s,busy,entries,panelOnly,syncRequired,ready}=view;
+    if(!view){closeHelp();layout.show(false);root.hidden=true;open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;return;}
+    const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote}=view;
+    const cursor={key,revision,round:s.round,actions:s.actions,next:s.next,controller:s.nextController};
     if(lastKey!==key){lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
-    const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length]);
+    const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus]);
     if(!force&&stamp===lastStamp)return;
-    const token=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome]);
+    const token=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,revision]);
     if(token!==choicesToken){choicesToken=token;selected=null;target=null;notice='';}
     lastStamp=stamp;
     root.hidden=false;
     launcher.textContent=s.outcome?'SilverCore · '+s.outcome:'SilverCore · R'+s.round+' · '+nameOf(s,s.next);
     launcher.hidden=open;launcher.setAttribute('aria-expanded',String(open));panel.hidden=!open;layout.show(open);
-    if(!open)return;
+    if(!open){closeHelp();return;}
+    closeHelp();
     const scroll=panel.scrollTop;panel.replaceChildren();
     const header=el('header','sc-header');
     const heading=el('div','sc-drag-heading');heading.tabIndex=0;heading.setAttribute('aria-label','Move combat panel with arrow keys');heading.title='Drag to move, or use arrow keys';heading.append(el('h2','sc-title','SilverCore'),el('p','sc-subtitle','Sandbox · '+s.encounter));
@@ -165,9 +178,11 @@ export function installPanel(bridge){
     panel.append(order);
     const settings=el('div','sc-settings');
     const label=el('label','sc-lock-label');const cb=el('input');cb.type='checkbox';cb.checked=panelOnly;cb.disabled=busy||!ready||!!s.outcome;
-    cb.addEventListener('change',()=>{const r=bridge.setPanelOnly({key,round:s.round,actions:s.actions,next:s.next,controller:s.nextController,value:cb.checked});notice=r.ok?'':r.message;render(true);});
-    label.append(cb,el('span','','Panel-only player actions'));settings.append(label);
-    const local=el('span','sc-local','Local · no API for taps');settings.append(local);panel.append(settings);
+    cb.addEventListener('change',()=>{const r=bridge.setPanelOnly({...cursor,value:cb.checked});notice=r.ok?'':r.message;render(true);});
+    label.append(cb,el('span','','Panel-only player actions'));settings.append(label,info('Panel-only player actions','When enabled, controlled characters must act through this panel. The GM still controls enemies and explicitly delegated companions.'));
+    const local=el('span','sc-local','Local · no model calls');settings.append(local);panel.append(settings);
+    if(saveStatus)panel.append(el('p','sc-save-state',saveStatus));
+    if(timelineNote)panel.append(el('p','sc-notice',timelineNote));
     const actions=el('section','sc-actions');actions.setAttribute('aria-label','Combat actions');
     if(notice){const n=el('p','sc-notice',notice);n.setAttribute('role','status');actions.append(n);}
     if(s.outcome){
@@ -180,7 +195,7 @@ export function installPanel(bridge){
       for(const b of s.nextAbilities){
         const item=button(b.name,'sc-ability'+(selected===b.id?' sc-selected':''),()=>{selected=b.id;target=b.targets.length===1?b.targets[0]:null;notice='';render(true);});
         item.append(el('small','',b.mpCost?b.mpCost+' MP':'Free'));
-        item.setAttribute('aria-pressed',String(selected===b.id));grid.append(item);
+        item.setAttribute('aria-pressed',String(selected===b.id));item.title=abilityHelp(b);const wrap=el('div','sc-choice');wrap.append(item,info(b.name,abilityHelp(b)));grid.append(wrap);
       }
       actions.append(grid);
       const ability=s.nextAbilities.find(b=>b.id===selected);
@@ -190,24 +205,24 @@ export function installPanel(bridge){
         for(const id of ability.targets){
           const item=button(nameOf(s,id),'sc-target'+(target===id?' sc-selected':''),()=>{target=id;notice='';render(true);});
           const notes=ability.targetNotes?.[id];if(notes?.length)item.append(el('small','',notes.join(' · ')));
-          item.setAttribute('aria-pressed',String(target===id));grid.append(item);
+          item.setAttribute('aria-pressed',String(target===id));if(notes?.length){const explanation=notes.map(noteHelp).join('\n');item.title=explanation;const wrap=el('div','sc-choice');wrap.append(item,info(nameOf(s,id),explanation));grid.append(wrap);}else grid.append(item);
         }
         actions.append(grid);
         const confirm=button('Execute '+ability.name,'sc-primary',()=>{
-          const r=bridge.execute({key,round:s.round,actions:s.actions,actor:s.next,ability:ability.id,target});
+          const r=bridge.execute({...cursor,actor:s.next,ability:ability.id,target});
           notice=r.ok?'':r.message;render(true);
         });confirm.disabled=!target||!ability.targets.includes(target);actions.append(confirm);
       }
       if(s.next!==s.playerId){
         const delegate=button('Let GM choose this turn','sc-secondary',()=>{
-          const r=bridge.delegate({key,round:s.round,actions:s.actions,actor:s.next});notice=r.ok?'':r.message;render(true);
+          const r=bridge.delegate({...cursor,actor:s.next});notice=r.ok?'':r.message;render(true);
         });actions.append(delegate);
       }
       actions.append(el('p','sc-hint','Choose, then Execute. This commits the turn immediately without an AI request.'));
     }else{
       actions.append(el('p','sc-hint',s.controlledAlive.length?'GM controls this turn. Prepare a handoff, then send it in chat.':'All your controlled characters are down. NPC continuation requires your approval.'));
       const handoff=button('Prepare GM handoff','sc-primary',()=>{
-        const r=bridge.handoff({key,round:s.round,actions:s.actions,next:s.next,controller:s.nextController});
+        const r=bridge.handoff(cursor);
         notice=r.ok?'Handoff ready in chat. Review and press Send.':r.message;
         if(r.ok){open=false;}
         render(true);
@@ -220,7 +235,7 @@ export function installPanel(bridge){
     const teams=el('div','sc-teams');
     for(const side of ['ALLY','ENEMY']){
       const team=el('section','sc-team');team.append(el('h3','sc-team-title',side==='ALLY'?'Party':'Enemies'));
-      for(const a of s.actors.filter(a=>a.side===side))team.append(actorCard(a,s));
+      for(const a of s.actors.filter(a=>a.side===side))team.append(actorCard(a,s,info));
       teams.append(team);
     }
     roster.append(teams);panel.append(roster);
@@ -233,10 +248,22 @@ export function installPanel(bridge){
       log.append(item);
     }
     panel.append(log);
+    const saves=el('details','sc-details');saves.open=saveOpen;saves.addEventListener('toggle',()=>{saveOpen=saves.open;});saves.append(el('summary','','Combat saves · '+checkpoints.length));
+    const saveButton=button('Create checkpoint','sc-secondary',()=>{const r=bridge.checkpoint(cursor);notice=r.ok?'Checkpoint created.':r.message;render(true);});saveButton.disabled=busy||!ready||checkpoints.length>=12;
+    const retry=button('Save again','sc-secondary',()=>{const r=bridge.retrySave(cursor);notice=r.ok?'Save requested.':r.message;render(true);});retry.disabled=busy||!ready;
+    const saveControls=el('div','sc-save-controls');saveControls.append(saveButton,retry);saves.append(saveControls);
+    for(const c of checkpoints){
+      const row=el('div','sc-checkpoint');row.append(el('span','',c.label));
+      const restore=button('Restore','sc-quiet',()=>{
+        if(!globalThis.window?.confirm('Restore '+c.label+'? Later battle actions and checkpoints will be discarded. Chat messages will NOT be undone.'))return;
+        const r=bridge.restore({...cursor,id:c.id,confirm:true});notice=r.ok?'Checkpoint restored.':r.message;render(true);
+      });restore.disabled=busy||!ready;row.append(restore);saves.append(row);
+    }
+    saves.append(el('p','sc-hint','Only sandbox combat is restored, not chat history. Use one device at a time; confirm server saves by reopening the chat before switching devices.'));panel.append(saves);
     panel.scrollTop=Math.min(scroll,panel.scrollHeight);
   }
   const onRefresh=()=>{try{refresh();}catch(e){console.warn('[SilverCore] Panel refresh failed',e);root.hidden=true;}};
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&open){open=false;render(true);}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!help.hidden){closeHelp();return;}if(e.key==='Escape'&&open){open=false;render(true);}});
   const timer=setInterval(onRefresh,750);
   onRefresh();
   return {refresh:onRefresh,destroy(){clearInterval(timer);layout.destroy();root.remove();}};

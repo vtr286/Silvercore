@@ -1,8 +1,10 @@
-// SillyTavern sandbox integration. No campaign/Multihog writes or persistence.
+// Standalone sandbox integration. Only SilverCore-owned chat metadata is written.
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
-const sessions=new Map();
+import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
+const sessions=new Map(),loadErrors=new Map();
+let activeKey=null,saveQueue=Promise.resolve();
 let panel=null,safetyReady=false;
 const generationGate=createGenerationGate();
 const redraw=()=>panel?.refresh();
@@ -58,7 +60,65 @@ function chatKey(){
   const character=ctx.characters?.[ctx.characterId];
   return character?.avatar?JSON.stringify(['character',character.avatar,id]):null;
 }
-function current(){return sessions.get(chatKey());}
+function hydrate(key,r){
+  const reconstructed=replaySave(r,key);
+  const entries=reconstructed.entries.map(({index,op,result,abilityName})=>op.kind==='ACTION'
+    ?{kind:'ACTION',source:op.source,abilityName,result:briefResult(result.result),action:result.state.actions,index}
+    :{kind:'DELEGATE',source:op.source,round:op.round,actor:op.actor,index});
+  return {key,save:r,battle:reconstructed.battle,report:r.setup.report,playerBoundaryKey:userMessageKey(),
+    entries:entries.slice(-150),pendingLocal:entries.filter(e=>r.pending.includes(e.index)),syncRequired:true,handoffDraft:null,panelOnly:r.panelOnly,
+    saveStatus:'Restored · sync before GM',timelineNote:'Restored saved SilverCore state. Old chat narration is not authoritative.'};
+}
+function loadCurrent(){
+  const key=chatKey();if(!key)return null;
+  if(activeKey===key)return sessions.get(key)??null;
+  activeKey=key;loadErrors.delete(key);
+  try{
+    const server=context().chatMetadata?.[META_KEY]??null;
+    let local=null;try{const raw=globalThis.window?.localStorage.getItem(storageKey(key));if(raw)local=JSON.parse(raw);}catch(e){if(e instanceof SyntaxError)throw e;}
+    const cached=sessions.get(key);
+    // If neither persistence mechanism is available, retain the in-memory session.
+    const browser=chooseSave(local,cached?.save??null,key);
+    const chosen=chooseSave(server,browser?.record??null,key);
+    if(!chosen)return null;
+    if(cached?.save.stamp===chosen.record.stamp)return cached;
+    const session=hydrate(key,chosen.record);sessions.set(key,session);
+    // Keep an immediate same-browser backup of validated server data.
+    try{globalThis.window?.localStorage.setItem(storageKey(key),JSON.stringify(chosen.record));}catch{}
+    if(chosen.source==='LOCAL')session.saveStatus='Local recovery · save again before switching devices';
+    return session;
+  }catch(e){sessions.delete(key);loadErrors.set(key,'Save could not be loaded: '+e.message);return null;}
+}
+function current(){return loadCurrent();}
+function noSession(){return error(loadErrors.has(chatKey())?'SAVE_CONFLICT':'NO_SANDBOX',loadErrors.get(chatKey())??'No sandbox in this chat.');}
+function saveSession(session,patch=null){
+  if(patch)session.save=reviseSave(session.save,patch);
+  const r=session.save,key=session.key;
+  let local=false;try{if(globalThis.window?.localStorage){window.localStorage.setItem(storageKey(key),JSON.stringify(r));local=true;}}catch{}
+  session.saveStatus=local?'Saved on this browser':'Memory only · local backup unavailable';
+  if(chatKey()!==key)return;
+  const ctx=context();
+  if(!ctx.chatMetadata||typeof ctx.saveMetadata!=='function')return;
+  // Only modify our namespace on the current chat, not any other extension data.
+  ctx.chatMetadata[META_KEY]=structuredClone(r);
+  session.saveStatus=local?'Local saved · server pending':'Server save pending · no local backup';
+  saveQueue=saveQueue.catch(()=>{}).then(async()=>{
+    if(chatKey()!==key||context().chatMetadata?.[META_KEY]?.stamp!==r.stamp)return;
+    try{
+      const answer=await context().saveMetadata();
+      if(answer===false)throw new Error('Host reported failure');
+      // Older hosts return undefined even on some save errors; do not claim a verified disk write.
+      if(session.save.stamp===r.stamp)session.saveStatus=local?'Local saved · server save requested':'Server save requested · no local backup';
+    }catch{if(session.save.stamp===r.stamp)session.saveStatus=local?'Local saved · server save failed':'Save failed · memory only';}
+    redraw();
+  });
+}
+function appendJournal(session,op){
+  const journal=[...session.save.journal,op],index=journal.length-1;
+  return {journal,index};
+}
+function journalFull(session){return session.save.journal.length>=MAX_JOURNAL;}
+
 // Read only the identity of the most recent user message, not model prose.
 // This is a fresh-message gate, not a semantic proof that the action was requested.
 function userMessageKey(){
@@ -125,14 +185,18 @@ function read(session,report='COMPACT'){
   return response({ok:true,state:session.battle.state(report==='DEBUG')},report,true);
 }
 function record(session,result,source,abilityName){
-  session.entries.push({kind:'ACTION',source,abilityName,result:briefResult(result.result),action:result.state.actions});
+  const r=result.result;const {journal,index}=appendJournal(session,{kind:'ACTION',source,round:r.round,actor:r.actor,ability:r.ability,target:r.target});
+  session.entries.push({kind:'ACTION',source,abilityName,result:briefResult(r),action:result.state.actions,index});
   if(session.entries.length>150)session.entries.shift();
   if(source==='PANEL')markLocal(session,session.entries.at(-1));
+  saveSession(session,{journal,pending:session.pendingLocal.map(e=>e.index)});
 }
 function recordDelegation(session,result,source){
-  session.entries.push({kind:'DELEGATE',source,round:result.state.round,actor:result.state.next});
+  const {journal,index}=appendJournal(session,{kind:'DELEGATE',source,round:result.state.round,actor:result.state.next});
+  session.entries.push({kind:'DELEGATE',source,round:result.state.round,actor:result.state.next,index});
   if(session.entries.length>150)session.entries.shift();
   if(source==='PANEL')markLocal(session,session.entries.at(-1));
+  saveSession(session,{journal,pending:session.pendingLocal.map(e=>e.index)});
 }
 function markLocal(session,entry){
   session.pendingLocal.push(entry);
@@ -140,12 +204,13 @@ function markLocal(session,entry){
   session.syncRequired=true;session.handoffDraft=null;
 }
 function clearSync(session){
-  session.syncRequired=false;session.pendingLocal=[];session.handoffDraft=null;
+  const hadPending=session.pendingLocal.length>0;session.syncRequired=false;session.pendingLocal=[];session.handoffDraft=null;session.timelineNote=null;
+  if(hadPending)saveSession(session,{pending:[]});
 }
 function reportState(session,report){
   const r=read(session,report);
   if(session.syncRequired){
-    r.localCommitted=session.pendingLocal;clearSync(session);redraw();
+    r.localCommitted=session.pendingLocal;if(session.timelineNote)r.timelineNote=session.timelineNote;clearSync(session);redraw();
   }
   return r;
 }
@@ -156,23 +221,25 @@ function syncGuard(session,before,args){
   }
   // An old prompt cannot silently drive a changed local battlefield.
   // Read State publishes all pending local commits once and requires no action.
-  return {...response({...error('SYNC_REQUIRED','Panel changed battle. Read SilverCoreState once before continuing; never replay local actions.'),state:before},modeOf(args,session)),localCommitted:session.pendingLocal};
+  return {...response({...error('SYNC_REQUIRED','Panel changed battle. Read SilverCoreState once before continuing; never replay local actions.'),state:before},modeOf(args,session)),localCommitted:session.pendingLocal,...(session.timelineNote?{timelineNote:session.timelineNote}:{})};
 }
 function panelView(){
-  const key=chatKey(),session=sessions.get(key);if(!session)return null;
-  return {key,state:session.battle.state(),entries:session.entries.slice(),busy:busy(),ready:safetyReady,panelOnly:session.panelOnly,syncRequired:session.syncRequired};
+  const key=chatKey(),session=current();if(!session)return null;
+  return {key,state:session.battle.state(true),entries:session.entries.slice(),busy:busy(),ready:safetyReady,panelOnly:session.panelOnly,syncRequired:session.syncRequired,revision:session.save.stamp,saveStatus:session.saveStatus,checkpoints:session.save.checkpoints.slice(),timelineNote:session.timelineNote};
 }
-function validatePanel(req){
-  const key=chatKey(),session=sessions.get(key);
+function validatePanel(req,allowEnded=false){
+  const key=chatKey(),session=current();
   if(!session||key!==req.key)return {failure:error('CHAT_CHANGED','Chat changed. Open the current combat panel.')};
   if(!safetyReady||busy())return {failure:error('GENERATION_BUSY','Wait until SillyTavern has finished generating.')};
   const state=session.battle.state();
-  if(state.outcome)return {failure:error('BATTLE_OVER','Encounter has ended.')};
+  if(state.outcome&&!allowEnded)return {failure:error('BATTLE_OVER','Encounter has ended.')};
+  if(req.revision!==session.save.stamp)return {failure:error('STALE_PANEL','Combat save changed. Select again from the current panel.')};
   if(req.round!==state.round||req.actions!==state.actions||(req.actor??req.next)!==state.next||('controller' in req&&req.controller!==state.nextController))return {failure:error('STALE_PANEL','Combat changed. Select again from the current panel.')};
   return {session,state};
 }
 function panelExecute(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached. Restore an earlier checkpoint or start a new chat.');
   if(state.nextController!=='PLAYER')return error('NOT_PLAYER_TURN','This actor belongs to the GM.');
   const ability=state.nextAbilities.find(a=>a.id===req.ability);
   if(!ability?.targets.includes(req.target))return error('ILLEGAL_CHOICE','Choose a listed ability and target.');
@@ -182,6 +249,7 @@ function panelExecute(req){
 }
 function panelDelegate(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
   if(state.nextController!=='PLAYER'||state.next===state.playerId)return error('NOT_DELEGATABLE','Only a controlled companion may be delegated.');
   const r=session.battle.delegate({round:req.round,actor:req.actor});
   if(r.ok){recordDelegation(session,r,'PANEL');session.playerBoundaryKey=userMessageKey();redraw();}
@@ -190,7 +258,26 @@ function panelDelegate(req){
 function panelLock(req){
   const {failure,session}=validatePanel(req);if(failure)return failure;
   if(typeof req.value!=='boolean')return error('INVALID_VALUE','Invalid input mode.');
-  session.panelOnly=req.value;session.playerBoundaryKey=userMessageKey();redraw();return {ok:true};
+  session.panelOnly=req.value;session.playerBoundaryKey=userMessageKey();saveSession(session,{panelOnly:req.value});redraw();return {ok:true};
+}
+function panelCheckpoint(req){
+  const {failure,session,state}=validatePanel(req,true);if(failure)return failure;
+  try{const c=checkpoint(session.save,state);saveSession(session,{checkpoints:[...session.save.checkpoints,c]});redraw();return {ok:true};}
+  catch(e){return error('CHECKPOINT_LIMIT',e.message);}
+}
+function panelRestore(req){
+  const {failure,session}=validatePanel(req,true);if(failure)return failure;
+  if(req.confirm!==true)return error('CONFIRM_REQUIRED','Confirm checkpoint restoration.');
+  try{
+    const r=reviseSave(session.save,restorePatch(session.save,req.id));
+    const replacement=hydrate(session.key,r);
+    replacement.timelineNote='Checkpoint restored. Discard later combat narration; the current ledger is authoritative.';
+    sessions.set(session.key,replacement);saveSession(replacement);redraw();return {ok:true};
+  }catch(e){return error('RESTORE_FAILED',e.message);}
+}
+function panelRetry(req){
+  const {failure,session}=validatePanel(req,true);if(failure)return failure;
+  saveSession(session);redraw();return {ok:true};
 }
 function localLine(entry){
   if(entry.kind==='DELEGATE')return 'R'+entry.round+' '+entry.actor+' delegated this turn';
@@ -205,6 +292,7 @@ function panelHandoff(req){
   if(input.value.trim())return error('DRAFT_EXISTS','Chat input already contains text. Send or clear it first.');
   const local=session.pendingLocal.map(localLine);
   const draft=['(OOC — SilverCore panel handoff. Sandbox only. Do not replay committed actions.',
+    ...(session.timelineNote?[session.timelineNote]:[]),
     ...(local.length?['Already committed locally: '+local.join(' / ')]:[]),
     'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
     'Ledger: '+state.ledger.replaceAll('\n','; '),
@@ -223,12 +311,13 @@ function connectPanel(){
     if(t.GENERATION_STARTED)eventSource.on(t.GENERATION_STARTED,()=>{generationGate.started();redraw();});
     if(t.GENERATION_ENDED)eventSource.on(t.GENERATION_ENDED,()=>{generationGate.finished();redraw();});
     if(t.GENERATION_STOPPED)eventSource.on(t.GENERATION_STOPPED,()=>{generationGate.finished();redraw();});
-    if(t.CHAT_CHANGED)eventSource.on(t.CHAT_CHANGED,redraw);
+    if(t.CHAT_CHANGED)eventSource.on(t.CHAT_CHANGED,()=>{activeKey=null;redraw();});
   }
-  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff});
+  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff,checkpoint:panelCheckpoint,restore:panelRestore,retrySave:panelRetry});
 }
 function resolve(session,args){
-  if(!session)return error('NO_SANDBOX','No sandbox in this chat.');
+  if(!session)return noSession();
+  if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
   const before=session.battle.state();
   const marker=userMessageKey();
   const syncError=syncGuard(session,before,args);if(syncError)return syncError;
@@ -260,13 +349,16 @@ function register(){
       if(confirmation!=='SILVERCORE_SANDBOX')return error('CONFIRMATION_REQUIRED','Explicit sandbox confirmation required.');
       const key=chatKey();
       if(!key)return error('NO_CHAT','Open a saved character chat before starting.');
+      current();if(loadErrors.has(key))return noSession();
       if(sessions.has(key))return response({...error('ALREADY_STARTED','Sandbox is already running. State has not been reset.'),state:sessions.get(key).battle.state()},'COMPACT',true);
       if(!SCENARIO_IDS.includes(scenario))return error('UNKNOWN_SCENARIO','Choose SMOKE, PARTY or STATUS.');
       let battle;
       try{battle=createBattle(getScenario(scenario),{mode:controlMode,companionIds});}
       catch(e){return error('INVALID_CONTROL',e instanceof Error?e.message:'Invalid party control.');}
-      const session={battle,report:modes.includes(report)?report:'COMPACT',playerBoundaryKey:userMessageKey(),entries:[],pendingLocal:[],syncRequired:false,handoffDraft:null,panelOnly:false};
-      sessions.set(key,session);redraw();
+      const reportMode=modes.includes(report)?report:'COMPACT';
+      const save=newSave(key,{scenario,mode:controlMode,companionIds,report:reportMode});
+      const session={key,save,battle,report:reportMode,playerBoundaryKey:userMessageKey(),entries:[],pendingLocal:[],syncRequired:false,handoffDraft:null,panelOnly:false};
+      sessions.set(key,session);saveSession(session);redraw();
       const result=read(session,session.report);
       // One-time stat overview so a compact start still provides tactical context.
       if(session.report==='COMPACT')result.intel=battle.state(true).actors.map(a=>a.id+': ATK '+a.atk+' MATK '+a.matk+' DEF '+a.def+' MDEF '+a.mdef+' SPD '+a.spd+' GRD '+a.grd+' WIS '+a.wis+(Object.keys(a.affinities).length?' '+JSON.stringify(a.affinities):'')+(Object.keys(a.susceptibilities).length?' '+JSON.stringify(a.susceptibilities):''));
@@ -276,8 +368,8 @@ function register(){
   registerFunctionTool({
     name:'SilverCoreState',displayName:'SilverCore — Read State',
     description:'Read authoritative state without consuming a turn. report COMPACT, DETAILED (last math), DEBUG (all stats/abilities); details=true aliases DEBUG.',
-    parameters:schema({details:{type:'boolean'},report:{type:'string',enum:modes}},[]),shouldRegister:()=>Boolean(current()),
-    action:asJSON(({details,report})=>current()?reportState(current(),details===true?'DEBUG':modeOf({report},current())):error('NO_SANDBOX','No sandbox in this chat.')),stealth:false,
+    parameters:schema({details:{type:'boolean'},report:{type:'string',enum:modes}},[]),shouldRegister:()=>Boolean(current()||loadErrors.has(chatKey())),
+    action:asJSON(({details,report})=>current()?reportState(current(),details===true?'DEBUG':modeOf({report},current())):noSession()),stealth:false,
   });
   registerFunctionTool({
     name:'SilverCoreAct',displayName:'SilverCore — Resolve Action',
@@ -292,7 +384,8 @@ function register(){
     shouldRegister:()=>{const s=current()?.battle.state();return Boolean(s&&s.nextController==='PLAYER'&&s.next!==s.playerId);},
     action:asJSON(args=>{
       const session=current();
-      if(!session)return error('NO_SANDBOX','No sandbox in this chat.');
+      if(!session)return noSession();
+      if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
       const before=session.battle.state();
       const marker=userMessageKey();
       const syncError=syncGuard(session,before,args);if(syncError)return syncError;

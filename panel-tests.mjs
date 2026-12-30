@@ -20,9 +20,9 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  globalThis.getComputedStyle=()=>({display:'block',visibility:'visible',opacity:'1'});
  globalThis.document={body,createElement:t=>new Node(t),getElementById:id=>descendants(body).find(n=>n.id===id),addEventListener(){}};
  const storage=new Map(),windowEvents={};
- globalThis.window={innerWidth:1000,innerHeight:800,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener:(k,f)=>windowEvents[k]=f,removeEventListener:k=>delete windowEvents[k]};
+ globalThis.window={innerWidth:1000,innerHeight:800,confirm:()=>true,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener:(k,f)=>windowEvents[k]=f,removeEventListener:k=>delete windowEvents[k]};
  const listeners={},tools={};const emit=n=>{for(const f of listeners[n]??[])f()};
- const ctx={chatId:'one',characterId:0,characters:[{avatar:'test.png'}],chat:[],event_types:{APP_READY:'ready',GENERATION_STARTED:'start',GENERATION_ENDED:'end',GENERATION_STOPPED:'stop',CHAT_CHANGED:'chat'},eventSource:{on(n,f){(listeners[n]??=[]).push(f)}},registerFunctionTool(t){tools[t.name]=t}};
+ const metadata=new Map();const ctx={get chatMetadata(){if(!metadata.has(this.chatId))metadata.set(this.chatId,{});return metadata.get(this.chatId)},async saveMetadata(){return true},chatId:'one',characterId:0,characters:[{avatar:'test.png'}],chat:[],event_types:{APP_READY:'ready',GENERATION_STARTED:'start',GENERATION_ENDED:'end',GENERATION_STOPPED:'stop',CHAT_CHANGED:'chat'},eventSource:{on(n,f){(listeners[n]??=[]).push(f)}},registerFunctionTool(t){tools[t.name]=t}};
  globalThis.SillyTavern={getContext:()=>ctx};
  const originalInterval=globalThis.setInterval,originalNow=Date.now;let time=1000,poll;Date.now=()=>time;globalThis.setInterval=(fn,...a)=>{poll=fn;return originalInterval(fn,...a).unref();};
  try{
@@ -43,7 +43,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  header.dispatchEvent(evt('pointerdown',600,200,header));
  root.dispatchEvent(evt('pointermove',300,160,root));root.dispatchEvent(evt('pointerup',300,160,root));
  assert.equal(root.style.left,'208px');assert.equal(root.style.top,'140px');
- const saved=JSON.parse([...storage.values()][0]);assert.deepEqual(saved,{x:208,y:140,w:480,h:550});
+ const saved=JSON.parse(storage.get("silvercore.panel.layout.v1"));assert.deepEqual(saved,{x:208,y:140,w:480,h:550});
  const grip=all().find(n=>n.className==='sc-resize-grip sc-resize-se');
  grip.dispatchEvent(evt('pointerdown',688,690,grip));
  root.dispatchEvent(evt('pointermove',788,590,root));root.dispatchEvent(evt('pointerup',788,590,root));
@@ -55,7 +55,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal(panel.style.width,'580px');assert.equal(root.style.left,'208px');
  click('Minimize');assert.equal(root.style.left,'');click('SilverCore · R1 · Scout');assert.equal(root.style.left,'208px');
  // Reset restores actual responsive CSS defaults; no action consumed.
- click('Reset');assert.equal(storage.size,0);assert.equal(root.style.left,'');assert.equal(panel.style.height,'');
+ click('Reset');assert.equal(storage.has("silvercore.panel.layout.v1"),false);assert.equal(root.style.left,'');assert.equal(panel.style.height,'');
  assert.equal((await state()).state.actions,0);
  stop.hidden=false;send.hidden=true;emit('start');assert.ok(root.textContent.includes('GM response in progress.'));
  push('Continue until V');assert.equal((await act(1,'E2','venom_bite','V')).ok,true);assert.equal((await act(1,'E3','shadow_bolt','V')).ok,true);
@@ -81,8 +81,19 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  let d=await state();assert.equal(d.state.nextController,'GM');assert.equal(d.state.actions,5);assert.equal(d.state.delegatedActor,'A2');
  assert.equal((await act(1,'A2','renew','V')).ok,true);
  let y=await state();assert.equal(y.state.actions,6);assert.equal(y.state.next,'E3');assert.equal(y.state.delegatedActor,null);assert.equal(y.state.actors.find(a=>a.id==='V').hp,48);
+ if(!find('button','Create checkpoint'))click('SilverCore · R2 · Hexcaster');
+ click('Create checkpoint');
+ assert.equal((await act(2,'E3','shadow_bolt','V')).ok,true);
+ assert.equal((await state()).state.actions,7);
+ all().filter(n=>n.tagName==='button'&&n.textContent==='Restore').at(-1).click();
+ const restored=await state();assert.equal(restored.state.actions,6);assert.equal(restored.state.next,'E3');assert.equal(restored.state.actors.find(a=>a.id==='V').hp,48);assert.match(restored.timelineNote,/Checkpoint restored/);
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.panelOnly,true);
  ctx.chatId='two';emit('chat');assert.equal(root.hidden,true);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
+ // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
+ body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);
+ await import('./index.js?reload=1');emit('ready');
+ const reloaded=await state();assert.equal(reloaded.state.actions,6);assert.equal(reloaded.state.next,'E3');assert.equal(reloaded.state.actors.find(a=>a.id==='V').hp,48);assert.match(reloaded.timelineNote,/Restored saved SilverCore/);
  }finally{globalThis.setInterval=originalInterval;Date.now=originalNow;delete globalThis.window;delete globalThis.getComputedStyle;}
 });
 
