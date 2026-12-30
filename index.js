@@ -2,6 +2,7 @@
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
+import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES} from './generator.js';
 import {setupBattle} from './encounter.js';
 import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
 const sessions=new Map(),loadErrors=new Map();
@@ -385,6 +386,20 @@ function register(){
       // One-time stat overview so a compact start still provides tactical context.
       if(session.report==='COMPACT')result.intel=battle.state(true).actors.map(a=>a.id+': ATK '+a.atk+' MATK '+a.matk+' DEF '+a.def+' MDEF '+a.mdef+' SPD '+a.spd+' GRD '+a.grd+' WIS '+a.wis+(Object.keys(a.affinities).length?' '+JSON.stringify(a.affinities):'')+(Object.keys(a.susceptibilities).length?' '+JSON.stringify(a.susceptibilities):''));
       return result;
+    }),stealth:false,
+  });
+  registerFunctionTool({
+    name:'SilverCoreGenerate',displayName:'SilverCore — Generate Encounter Draft',
+    description:'Read-only sandbox draft generation when the player requests it. GM maps narrative context to biome, opening, family and difficulty. BOSS only on explicit player-approved boss intent. partyJson must be an explicit approved allied actor array or full exported editor config (only allies used); never infer or invent party stats, levels or abilities. Return draft for review and import; do not start an encounter, mutate combat, update trackers or claim balance is guaranteed.',
+    parameters:schema({partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
+    action:asJSON(({partyJson,...options})=>{
+      try{
+        if(typeof partyJson!=='string'||new TextEncoder().encode(partyJson).length>180000)throw new Error('Explicit approved party JSON required (maximum 180 KB).');
+        const parsed=JSON.parse(partyJson);
+        const party=Array.isArray(parsed)?parsed:parsed?.actors?.filter(a=>a.side==='ALLY');
+        const result=generateEncounter(party,options);
+        return {ok:true,instruction:'DRAFT ONLY: player reviews and imports config via New encounter > Import / export encounter JSON. Do not start or resolve actions.',...result};
+      }catch(e){return error('INVALID_GENERATION_INPUT',e.message)}
     }),stealth:false,
   });
   registerFunctionTool({

@@ -139,3 +139,8 @@
 #silvercore-panel-root .sc-inspect-blocked{color:#f0a3a6}
 
 #silvercore-panel-root .sc-inspect-summary .sc-inspect-blocked{display:block;color:#f0a3a6;white-space:normal;margin-top:3px}
+#silvercore-panel-root .sc-generator{border:1px solid var(--sc-line);border-radius:8px;padding:10px;background:#142230}
+#silvercore-panel-root .sc-generator summary{cursor:pointer;font-weight:600}
+#silvercore-panel-root .sc-generator-preview{margin-top:10px;padding:8px;border:1px solid var(--sc-line);border-radius:7px;background:#101923}
+#silvercore-panel-root .sc-generator-unit{padding:7px 0;border-top:1px solid var(--sc-line)}
+#silvercore-panel-root .sc-generator-preview p{margin:6px 0}

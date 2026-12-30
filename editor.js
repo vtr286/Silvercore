@@ -1,10 +1,12 @@
 import {getScenario,SCENARIO_IDS} from './scenarios.js';
+import {BIOMES,FAMILIES,DIFFICULTIES,generateEncounter,makeSeed} from './generator.js';
 import {blankActor,blankAbility,validateCustom,parseConfig,MAX_ACTORS_PER_SIDE} from './encounter.js';
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n};
 const btn=(text,fn,cls='sc-secondary')=>{const n=el('button',cls,text);n.type='button';n.addEventListener('click',fn);return n};
 const copy=o=>structuredClone(o);
 export function createEditor(host,origin,callbacks){
  let draft=getScenario('STATUS'),mode='FULL_PARTY',picked=new Set(),pending=new Map(),expanded=new Set(),notice='',jsonOpen=false;
+ let generatorOpen=true,gen={biome:'FOREST',family:'AUTO',difficulty:'NORMAL',level:1,count:0,seed:''},preview=null;
  const rerender=()=>render();
  const field=(title,value,set,options)=>{const label=el('label','sc-edit-field');label.append(el('span','',title));
   const n=el(options?'select':'input');if(options){for(const v of options){const o=el('option','',v===null?'None':String(v));o.value=v===null?'__NONE__':String(v);n.append(o)}n.value=value===null?'__NONE__':String(value)}
@@ -25,11 +27,35 @@ export function createEditor(host,origin,callbacks){
  function render(){
   host.replaceChildren();
   const top=el('div','sc-editor-toolbar');
-  for(const id of SCENARIO_IDS)top.append(btn('Load '+id,()=>{if(!globalThis.window?.confirm('Replace the editor draft with '+id+'?'))return;draft=getScenario(id);clearRoster();notice='Preset loaded into the draft.';render()}));
+  for(const id of SCENARIO_IDS)top.append(btn('Load '+id,()=>{if(!globalThis.window?.confirm('Replace the editor draft with '+id+'?'))return;draft=getScenario(id);preview=null;clearRoster();notice='Preset loaded into the draft.';render()}));
   host.append(top,el('p','sc-hint','Edit a preset or import encounter JSON. Changes remain a draft until Start encounter.'));
   const basics=el('div','sc-edit-grid');
   basics.append(field('Encounter name',draft.name,v=>draft.name=v),field('Opening',draft.opening,v=>draft.opening=v,['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']),field('Control mode',mode,v=>{mode=v;render()},['SOLO','FULL_PARTY','HYBRID']),checkbox('Use front/back formation',draft.formation,v=>draft.formation=v));
   host.append(basics);
+  const generate=el('details','sc-details sc-generator');generate.open=generatorOpen;generate.addEventListener('toggle',()=>generatorOpen=generate.open);
+  generate.append(el('summary','','Generate encounter'),el('p','sc-hint','Uses the draft party exactly as entered. Edit its HP/MP, stats and abilities below first. Choose the environment and difficulty; the GM decides whether combat fits the story.'));
+  const genFields=el('div','sc-edit-grid');
+  genFields.append(field('Environment',gen.biome,v=>gen.biome=v,BIOMES),field('Enemy family',gen.family,v=>gen.family=v,FAMILIES),field('Difficulty',gen.difficulty,v=>gen.difficulty=v,DIFFICULTIES),field('Party level (1–100)',gen.level,v=>gen.level=v),field('Enemy count (0 = Auto)',gen.count,v=>gen.count=v),field('Seed (blank = random)',gen.seed,v=>gen.seed=v));
+  generate.append(genFields);
+  const genButtons=el('div','sc-editor-toolbar');
+  const generateDraft=(fresh)=>{try{
+    if(pending.size)throw new Error('Fix invalid JSON fields before generating.');
+    const chosenSeed=fresh?makeSeed():gen.seed;
+    const result=generateEncounter(draft.actors.filter(a=>a.side==='ALLY'),{...gen,seed:chosenSeed,opening:draft.opening,formation:draft.formation});
+    if(!globalThis.window?.confirm('Replace only the enemies in this editor draft? Your party and live encounter remain unchanged.'))return;
+    gen.seed=result.preview.seed;preview=result.preview;
+    for(const a of draft.actors.filter(a=>a.side==='ENEMY')){expanded.delete(a);for(const b of a.abilities)expanded.delete(b)}
+    draft={...draft,name:result.config.name,actors:[...draft.actors.filter(a=>a.side==='ALLY'),...result.config.actors.filter(a=>a.side==='ENEMY')]};
+    notice='Generated enemy draft. Review and edit below; Start encounter is still required.';render();
+  }catch(e){report(e.message)}};
+  genButtons.append(btn('Generate enemy draft',()=>generateDraft(false),'sc-primary'),btn('Randomize seed and generate',()=>generateDraft(true)));
+  generate.append(genButtons);
+  if(preview){
+    const summary=el('div','sc-generator-preview');summary.append(el('strong','','Generation snapshot · '+preview.difficulty+' · '+preview.biome),el('p','sc-hint','Seed '+preview.seed+' · enemy level '+preview.enemyLevel+' · party readiness '+preview.readiness+'% (HP '+preview.partyHPPercent+'%, MP '+preview.partyMPPercent+'%). Snapshot reflects generation, not later edits.'));
+    for(const unit of preview.enemies){const row=el('div','sc-generator-unit');row.append(el('strong','',unit.name+' · '+unit.family+' · Lv '+unit.level),el('div','sc-hint',unit.row+' · HP '+unit.hp+' · MP '+unit.mp+' · ATK '+unit.atk+' · MATK '+unit.matk+' · DEF '+unit.def+' · MDEF '+unit.mdef+' · SPD '+unit.spd),el('div','sc-hint',unit.abilities.join(' · ')));summary.append(row)}
+    for(const warning of preview.warnings)summary.append(el('p','sc-hint',warning));generate.append(summary);
+  }
+  host.append(generate);
   for(const side of ['ALLY','ENEMY']){
    const group=el('section','sc-editor-group'),head=el('div','sc-editor-toolbar');const units=draft.actors.filter(a=>a.side===side);
    head.append(el('strong','',side==='ALLY'?'Party ('+units.length+')':'Enemies ('+units.length+')'));
@@ -60,7 +86,7 @@ export function createEditor(host,origin,callbacks){
   }
   const transfer=el('details','sc-details');transfer.open=jsonOpen;transfer.addEventListener('toggle',()=>jsonOpen=transfer.open);transfer.append(el('summary','','Import / export encounter JSON'));
   const box=el('textarea','sc-edit-json');box.rows=12;box.value='';box.setAttribute('aria-label','Encounter JSON');
-  transfer.append(box,btn('Export draft',()=>{try{verify();box.value=JSON.stringify(draft,null,2);report('Copy the JSON to reuse this encounter.')}catch(e){report(e.message)}}),btn('Import JSON',()=>{try{const next=parseConfig(box.value);if(!globalThis.window?.confirm('Replace editor draft with this JSON?'))return;draft=next;clearRoster();notice='JSON imported.';render()}catch(e){report(e.message)}}));host.append(transfer);
+  transfer.append(box,btn('Export draft',()=>{try{verify();box.value=JSON.stringify(draft,null,2);report('Copy the JSON to reuse this encounter.')}catch(e){report(e.message)}}),btn('Import JSON',()=>{try{const next=parseConfig(box.value);if(!globalThis.window?.confirm('Replace editor draft with this JSON?'))return;draft=next;preview=null;clearRoster();notice='JSON imported.';render()}catch(e){report(e.message)}}));host.append(transfer);
   message=el('p','sc-notice',notice);message.hidden=!notice;host.append(message);
   const footer=el('div','sc-editor-toolbar');
   footer.append(btn('Validate draft',()=>{try{const s=verify().state();report('Valid · '+s.actors.length+' actors · First turn: '+s.next+' ('+s.nextController+')')}catch(e){report(e.message)}}),btn('Start encounter',()=>{

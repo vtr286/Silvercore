@@ -107,6 +107,13 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  click('SilverCore · New encounter');click('Add ally');click('Add enemy');click('Validate draft');assert.match(root.textContent,/Valid · 8 actors/);
  click('Start encounter');let custom=await state();assert.equal(custom.state.actors.length,8);assert.equal(custom.state.actions,0);assert.equal(custom.state.controlMode,'FULL_PARTY');
  assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.scenario,'CUSTOM');assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.actors.length,8);
+ // Contextual generation preview is local, with no writes until explicit Start.
+ const beforeGen=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
+ click('New encounter');click('Generate enemy draft');
+ assert.match(root.textContent,/Generation snapshot/);assert.match(root.textContent,/Seed/);
+ assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeGen);
+ assert.equal((await state()).state.actors.length,8);
+ click('Cancel');
  // Explicit cancellation does not replace state.
  click('New encounter');click('Cancel');assert.equal((await state()).state.actors.length,8);
  // Explicit replacement starts fresh, same save lineage.
@@ -114,13 +121,22 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  click('New encounter');click('Load SMOKE');click('Start encounter');
  custom=await state();assert.equal(custom.state.actors.length,4);assert.equal(custom.state.actions,0);
  assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.id,previous.id);assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.checkpoints.length,1);
+ // Start a generated encounter and check its saved configuration.
+ click('New encounter');click('Load SMOKE');click('Generate enemy draft');
+ assert.match(root.textContent,/Generation snapshot/);
+ click('Start encounter');
+ const generated=await state();
+ assert.equal(generated.state.encounter,'Forest · Normal encounter');assert.equal(generated.state.actions,0);
+ assert.equal(generated.state.actors.filter(a=>a.side==='ALLY').length,2);
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.name,'Forest · Normal encounter');
+
 
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);
  await import('./index.js?reload=1');emit('ready');
  const reloaded=await state();assert.equal(reloaded.state.actions,6);assert.equal(reloaded.state.next,'E3');assert.equal(reloaded.state.actors.find(a=>a.id==='V').hp,48);assert.match(reloaded.timelineNote,/Restored saved SilverCore/);
- ctx.chatId='two';emit('chat');const customReload=await state();assert.equal(customReload.state.actors.length,4);assert.equal(customReload.state.actions,0);assert.equal(customReload.state.encounter,'2v2 damage smoke test');
+ ctx.chatId='two';emit('chat');const customReload=await state();assert.equal(customReload.state.actors.length,4);assert.equal(customReload.state.actions,0);assert.equal(customReload.state.encounter,'Forest · Normal encounter');
 
  }finally{globalThis.setInterval=originalInterval;Date.now=originalNow;delete globalThis.window;delete globalThis.getComputedStyle;}
 });

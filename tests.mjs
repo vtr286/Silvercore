@@ -98,7 +98,11 @@ test('mocked adapter, actual tool names, isolated chats and read-only state',asy
  const tools=new Map(),ctx={chatId:'one',characterId:0,characters:[{avatar:'test.png'}],chat:[{is_user:true,mes:'Start sandbox',send_date:'1'}],registerFunctionTool:t=>tools.set(t.name,t)};
  globalThis.SillyTavern={getContext:()=>ctx};await import('./index.js');
  const call=async(n,a)=>JSON.parse(await tools.get(n).action(a));
- assert.equal(tools.size,4);assert.equal((await call('SilverCoreStart',{confirmation:'bad'})).code,'CONFIRMATION_REQUIRED');
+ const rawParty=JSON.stringify(getScenario('STATUS').actors.filter(a=>a.side==='ALLY'));
+ const generated=await call('SilverCoreGenerate',{partyJson:rawParty,level:4,biome:'FOREST',difficulty:'NORMAL',seed:'test'});
+ assert.equal(generated.ok,true);assert.equal(generated.preview.seed,'test');assert.equal((await call('SilverCoreState',{})).code,'NO_SANDBOX');
+ assert.equal((await call('SilverCoreGenerate',{partyJson:'[]',level:4,biome:'FOREST',difficulty:'NORMAL'})).code,'INVALID_GENERATION_INPUT');
+ assert.equal(tools.size,5);assert.equal((await call('SilverCoreStart',{confirmation:'bad'})).code,'CONFIRMATION_REQUIRED');
  assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE'})).ok,true);
  assert.equal((await call('SilverCoreAct',{round:1,actor:'V',ability:'attack',target:'E1'})).code,'PLAYER_INPUT_REQUIRED');
  ctx.chat.push({is_user:true,mes:'Attack Raider',send_date:'2'});
@@ -146,7 +150,7 @@ test('mocked adapter, actual tool names, isolated chats and read-only state',asy
  assert.equal((await call('SilverCoreState',{details:true})).state.actors.find(x=>x.id==='A1').controller,'PLAYER');
  ctx.chatId='status';ctx.chat=[{is_user:true,mes:'Start STATUS',send_date:'s1'}];
  const start=await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'STATUS',controlMode:'FULL_PARTY'});
- assert.equal(start.state.version,'0.4.1');assert.ok(start.intel.some(x=>x.includes('STUN')));
+ assert.equal(start.state.version,'0.5.0');assert.ok(start.intel.some(x=>x.includes('STUN')));
  assert.equal(start.state.nextAbilities.find(x=>x.id==='venom_bite').effects[0].status,'POISON');
  ctx.chat.push({is_user:true,mes:'Continue',send_date:'s2'});
  const poison=await call('SilverCoreAct',{round:1,actor:'E2',ability:'venom_bite',target:'V'});

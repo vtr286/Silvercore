@@ -1,20 +1,85 @@
-SILVERCORE 0.4.1 — JRPG SANDBOX
+SILVERCORE 0.5.0 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
-1. Download this ZIP, extract it, and upload all fifteen files inside
+1. Download this ZIP, extract it, and upload all seventeen files inside
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.4.1").
+2. Commit changes (e.g. "SilverCore v0.5.0").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.4.1. Open a disposable test chat with function
+4. Verify version 0.5.0. Open a disposable test chat with function
    calling enabled. Prior 0.3.1 fixed-scenario saves can still replay;
    test new custom encounters in a fresh chat first.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
+
+NEW IN 0.5.0: CONTEXTUAL ENCOUNTER GENERATION (SANDBOX)
+No campaign data is read, inferred or written. Existing saves and
+combat formulas are unchanged. This is a draft generator, not a
+random encounter trigger or campaign/boss director.
+
+QUICK TEST (NO API REQUEST)
+1. Open a disposable SillyTavern chat > SilverCore > New encounter.
+2. Load an example preset, or edit/import your explicitly approved
+   party. The initial STATUS roster is a TEST fixture, not your
+   campaign party. Set actual HP/MP, stats, abilities and formation.
+3. In Generate encounter, select Environment (e.g. FOREST), Enemy
+   family (AUTO or specific), Difficulty, party level (1–100), and
+   enemy count (0=Auto or 1–6). Choose Opening in the encounter
+   basics to represent the tactical circumstances.
+4. Type a seed, or leave blank for a new random seed. Generate enemy
+   draft replaces only the draft enemies after confirmation; it never
+   commits a live encounter. Randomize seed and generate creates a new
+   seed. Same party, options, seed and 0.5.0 yield the same draft.
+5. The snapshot shows enemy names, approximate levels, stats, skills,
+   readiness, and limitations. Expand enemies to inspect exact skill
+   effects, affinities and other stats; edit anything as needed.
+6. Validate draft, then Start encounter. Use the existing control
+   modes and GM handoff. No additional generation call is needed.
+
+GENERATOR BEHAVIOR
+- Ten environments, six enemy families, five difficulties. AUTO
+  chooses from biome-specific families and plausible named archetypes.
+- Count and HP/damage budgets are based on living party size, current
+  HP/MP relative to maxima, actual attack/defense/speed stats and
+  difficulty. Role, affinity, abilities and initiative are generated
+  within the existing engine schema. Level guides relative enemy
+  level and ability availability (no double-scaling of existing stats).
+- BOSS must be selected explicitly, produces one tougher enemy,
+  and has no novel boss phases, action slots or automatic story trigger.
+  Setting count overrides the usual size except for BOSS.
+- Tiers are HEURISTIC, not guaranteed win rates. Review/adjust, with
+  particular care around weak parties, unusual builds, bosses and
+  long encounters. No terrain traversal, rewards or campaign changes.
+- The generator accepts structured context rather than understanding
+  open-ended prose: GM/player maps setting and circumstances to
+  environment, family, difficulty and opening. Names are original
+  template combinations and can be edited. The GM should not invent
+  actor stats or describe statuses absent from committed results.
+- The generated exact custom definition is saved upon Start, and
+  restores from the existing save mechanism. Generation options and
+  seed are temporary preview data; note them separately for rerolls.
+  Export draft JSON to keep all resolved stats and abilities.
+
+OPTIONAL GM TOOL (READ-ONLY)
+SilverCoreGenerate accepts partyJson (an explicitly approved allied
+actor array OR full exported editor config, only allies retained),
+level, biome, difficulty, optional family, seed, count, opening and
+formation. The GM can map narrative context to those fields. Require
+the player to provide exact party data; do not infer missing stats
+from the narrative. Use BOSS only on explicit approval.
+Example chat instruction (provide exported JSON alongside):
+  (OOC — Generate a SilverCore sandbox draft with my supplied party
+  JSON, level 4, FOREST, NORMAL, AUTO family, STANDARD opening.
+  Call SilverCoreGenerate once, report the seed and exact config JSON
+  for import. Do not start or advance combat or write trackers.)
+Copy config (not the whole tool response) to New encounter >
+Import / export encounter JSON > Import JSON. Review and Start
+manually. This optional method uses a model request, unlike the
+local panel generator. Tool cannot start or alter combat.
 
 NEW IN 0.4.1: READ-ONLY PARTY ABILITY INSPECTION
 At any time during combat (including GM turns), click Abilities
@@ -279,7 +344,7 @@ Local combat and tooltips do not make AI requests; server saves
 use SillyTavern itself. Tool enforcement cannot guarantee AI
 calls or truthful narration. Verify actual results.
 55 automated Node tests pass:
-  node --test tests.mjs panel-tests.mjs persistence-tests.mjs encounter-tests.mjs
+  node --test tests.mjs panel-tests.mjs persistence-tests.mjs encounter-tests.mjs generator-tests.mjs
 Including mock host/DOM checkpoint restoration, new encounter creation,
 replacement, custom roster reload and a full 6v6 battle. The new builder
 and new inspection window need live visual testing on the actual
