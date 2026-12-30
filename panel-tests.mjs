@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {fitLayout,changeLayout} from './panel.js';
 // Minimal DOM harness: tests event wiring and tool/panel integration, not visual layout.
 class Node {
  constructor(tag){this.tagName=tag;this.children=[];this.handlers={};this.style={};this.attrs={};this.hidden=false;this.checked=false;this.disabled=false;this.value='';this._text='';this.scrollTop=0;this.scrollHeight=0;}
@@ -9,11 +10,14 @@ class Node {
  setAttribute(k,v){this.attrs[k]=v} addEventListener(k,f){(this.handlers[k]??=[]).push(f)}
  dispatchEvent(e){for(const f of this.handlers[e.type]??[])f(e)}
  click(){if(!this.disabled)this.dispatchEvent({type:'click'})} focus(){} getClientRects(){return []}
+ setPointerCapture(id){this.pointer=id} hasPointerCapture(id){return this.pointer===id} releasePointerCapture(id){if(this.pointer===id)this.pointer=null}
 }
 const descendants=n=>[n,...n.children.flatMap(descendants)];
 test('panel integration: direct actions, locks, sync, handoff, delegation and chat isolation',async()=>{
  const body=new Node('body');const input=new Node('textarea');input.id='send_textarea';body.append(input);
  globalThis.document={body,createElement:t=>new Node(t),getElementById:id=>descendants(body).find(n=>n.id===id),addEventListener(){}};
+ const storage=new Map(),windowEvents={};
+ globalThis.window={innerWidth:1000,innerHeight:800,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener:(k,f)=>windowEvents[k]=f,removeEventListener:k=>delete windowEvents[k]};
  const listeners={},tools={};const emit=n=>{for(const f of listeners[n]??[])f()};
  const ctx={chatId:'one',characterId:0,characters:[{avatar:'test.png'}],chat:[],event_types:{APP_READY:'ready',GENERATION_STARTED:'start',GENERATION_ENDED:'end',GENERATION_STOPPED:'stop',CHAT_CHANGED:'chat'},eventSource:{on(n,f){(listeners[n]??=[]).push(f)}},registerFunctionTool(t){tools[t.name]=t}};
  globalThis.SillyTavern={getContext:()=>ctx};
@@ -28,6 +32,28 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  const click=txt=>{const b=find('button',txt);assert.ok(b,'missing button '+txt);b.click();return b};
  push('START');assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'STATUS',controlMode:'FULL_PARTY'})).ok,true);
  assert.equal(root.hidden,false);assert.ok(root.textContent.includes('GM TURN'));
+ // Mock rendered rect changes as styles are applied; test real pointer handlers.
+ const panel=all().find(n=>n.className==='sc-panel');
+ panel.getBoundingClientRect=()=>({left:parseFloat(root.style.left)||508,top:parseFloat(root.style.top)||180,width:parseFloat(panel.style.width)||480,height:parseFloat(panel.style.height)||550});
+ const evt=(type,x,y,target)=>({type,pointerId:1,button:0,isPrimary:true,clientX:x,clientY:y,target,preventDefault(){},stopPropagation(){}});
+ const header=all().find(n=>n.className==='sc-header');
+ header.dispatchEvent(evt('pointerdown',600,200,header));
+ root.dispatchEvent(evt('pointermove',300,160,root));root.dispatchEvent(evt('pointerup',300,160,root));
+ assert.equal(root.style.left,'208px');assert.equal(root.style.top,'140px');
+ const saved=JSON.parse([...storage.values()][0]);assert.deepEqual(saved,{x:208,y:140,w:480,h:550});
+ const grip=all().find(n=>n.className==='sc-resize-grip sc-resize-se');
+ grip.dispatchEvent(evt('pointerdown',688,690,grip));
+ root.dispatchEvent(evt('pointermove',788,590,root));root.dispatchEvent(evt('pointerup',788,590,root));
+ assert.equal(panel.style.width,'580px');assert.equal(panel.style.height,'450px');
+ // Clamp into a narrow viewport without destroying preferred desktop geometry.
+ window.innerWidth=360;window.innerHeight=640;windowEvents.resize();
+ assert.equal(panel.style.width,'346px');assert.equal(root.style.left,'7px');
+ window.innerWidth=1000;window.innerHeight=800;windowEvents.resize();
+ assert.equal(panel.style.width,'580px');assert.equal(root.style.left,'208px');
+ click('Minimize');assert.equal(root.style.left,'');click('SilverCore · R1 · Scout');assert.equal(root.style.left,'208px');
+ // Reset restores actual responsive CSS defaults; no action consumed.
+ click('Reset');assert.equal(storage.size,0);assert.equal(root.style.left,'');assert.equal(panel.style.height,'');
+ assert.equal((await state()).state.actions,0);
  emit('start');assert.ok(root.textContent.includes('GM response in progress.'));
  push('Continue until V');assert.equal((await act(1,'E2','venom_bite','V')).ok,true);assert.equal((await act(1,'E3','shadow_bolt','V')).ok,true);
  assert.ok(!find('button','Shield Bash 4 MP'));emit('end');assert.ok(root.textContent.includes('YOUR TURN'));
@@ -47,5 +73,14 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  let y=await state();assert.equal(y.state.actions,6);assert.equal(y.state.next,'E3');assert.equal(y.state.delegatedActor,null);assert.equal(y.state.actors.find(a=>a.id==='V').hp,48);
  ctx.chatId='two';emit('chat');assert.equal(root.hidden,true);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
- }finally{globalThis.setInterval=originalInterval;}
+ }finally{globalThis.setInterval=originalInterval;delete globalThis.window;}
+});
+
+test('floating layout clamps drag, resize handles, and small viewports',()=>{
+ const viewport={w:1000,h:800},g={x:200,y:140,w:500,h:450};
+ assert.deepEqual(changeLayout(g,'move',-900,999,viewport),{x:7,y:343,w:500,h:450});
+ assert.deepEqual(changeLayout(g,'se',900,999,viewport),{x:200,y:140,w:793,h:653});
+ assert.deepEqual(changeLayout(g,'sw',-500,50,viewport),{x:7,y:140,w:693,h:500});
+ assert.deepEqual(changeLayout(g,'sw',999,-999,viewport),{x:400,y:140,w:300,h:210});
+ assert.deepEqual(fitLayout(g,{w:240,h:180}),{x:7,y:7,w:226,h:166});
 });

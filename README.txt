@@ -1,4 +1,4 @@
-SILVERCORE 0.2.1 — JRPG SANDBOX
+SILVERCORE 0.2.2 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
@@ -6,16 +6,28 @@ UPDATE VIA GITHUB (existing GitHub-installed extension)
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.2.1").
+2. Commit changes (e.g. "SilverCore v0.2.2").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.2.1. Open a NEW disposable test chat with function
+4. Verify version 0.2.2. Open a NEW disposable test chat with function
    calling enabled. Do not resume a prior in-memory sandbox encounter.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
 
-NEW: MOBILE COMBAT PANEL
+NEW IN 0.2.2: MOVABLE, RESIZABLE PANEL
+Drag the title/header to position the open panel. Drag either bottom
+corner grip to resize width and height (mouse, touch or pen). The
+header and handles stay available while the contents scroll. Reset
+restores original responsive size and position. The compact launcher
+always stays at its original dock. The layout preference is saved
+locally in this browser, independent of chat and battle state; it is
+clamped into the viewport when the window changes size. A temporary
+smaller viewport does not overwrite your preferred layout. Keyboard:
+focus the title or a corner grip, then use arrow keys (Shift = larger
+steps). No combat changes or API requests are made by these controls.
+
+MOBILE COMBAT PANEL
 After starting an encounter, the panel opens automatically in that
 chat. Minimize to return to the chat, tap its launcher to reopen.
 See HP/MP meters, formation, statuses, turn order, controller,
@@ -172,8 +184,9 @@ equipment triggers, class/progression, recovery, revival, AOE,
 mixed components, persistent saves or campaign protection yet.
 No external network requests by this extension. Tool enforcement
 cannot guarantee AI calls or truthful narration. Verify actual results.
-40 automated Node tests pass (node --test tests.mjs panel-tests.mjs),
-including the 39 existing regression tests and a new mock DOM/host
-integration test. The browser rendering test could not run because
-Chromium was missing in the build environment. Live SillyTavern
-1.19.1 compatibility and mobile layout must still be verified.
+41 automated Node tests pass (node --test tests.mjs panel-tests.mjs),
+including 39 engine/adapter regressions, expanded mock DOM/host
+integration with drag/resize/reset/minimize and a geometry test. The
+actual browser rendering test could not run in the build environment.
+The prior 0.2.1 panel was confirmed visible on the user’s installation;
+0.2.2 pointer interaction and touch layout still need a live check.

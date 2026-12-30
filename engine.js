@@ -1,5 +1,5 @@
-// SilverCore 0.2.1: deterministic JRPG combat, sandbox only. No I/O.
-export const VERSION = '0.2.1';
+// SilverCore 0.2.2: deterministic JRPG combat, sandbox only. No I/O.
+export const VERSION = '0.2.2';
 const OPENINGS = ['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const AFFINITIES = { VERY_WEAK:150, WEAK:125, NEUTRAL:100, RESIST:75, VERY_RESIST:50, IMMUNE:0, ABSORB:100 };
 const FORMS = ['SLASH','PIERCE','BLUNT'];

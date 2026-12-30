@@ -40,6 +40,89 @@ function logText(entry,s){
   const impact=r.healing!==undefined?' · +'+r.effectiveHealing+' HP':r.damage!==undefined?' · '+r.damage+' dmg'+(r.effectiveDamage!==r.damage?' ('+r.effectiveDamage+' HP lost)':''):'';
   return 'R'+r.round+' · '+nameOf(s,r.actor)+' · '+entry.abilityName+t+impact+(r.mpAfter!==undefined?' · '+r.mpAfter+' MP':'');
 }
+// Layout preferences contain only geometry, never combat or chat data.
+const LAYOUT_KEY='silvercore.panel.layout.v1';
+const MARGIN=7,MIN_WIDTH=300,MIN_HEIGHT=210;
+const clamp=(v,min,max)=>Math.max(min,Math.min(v,max));
+const validLayout=g=>g&&['x','y','w','h'].every(k=>typeof g[k]==='number'&&Number.isFinite(g[k]))&&g.w>0&&g.h>0;
+export function fitLayout(g,viewport){
+  const maxW=Math.max(1,viewport.w-2*MARGIN),maxH=Math.max(1,viewport.h-2*MARGIN);
+  const w=clamp(g.w,Math.min(MIN_WIDTH,maxW),maxW),h=clamp(g.h,Math.min(MIN_HEIGHT,maxH),maxH);
+  return {x:clamp(g.x,MARGIN,Math.max(MARGIN,viewport.w-MARGIN-w)),y:clamp(g.y,MARGIN,Math.max(MARGIN,viewport.h-MARGIN-h)),w,h};
+}
+export function changeLayout(g,mode,dx,dy,viewport){
+  const start=fitLayout(g,viewport);
+  const minW=Math.min(MIN_WIDTH,Math.max(1,viewport.w-2*MARGIN));
+  const minH=Math.min(MIN_HEIGHT,Math.max(1,viewport.h-2*MARGIN));
+  if(mode==='move')return fitLayout({...start,x:start.x+dx,y:start.y+dy},viewport);
+  const right=start.x+start.w;
+  const x=mode==='sw'?clamp(start.x+dx,MARGIN,right-minW):start.x;
+  const w=mode==='sw'?right-x:clamp(start.w+dx,minW,viewport.w-MARGIN-start.x);
+  const h=clamp(start.h+dy,minH,viewport.h-MARGIN-start.y);
+  return fitLayout({x,y:start.y,w,h},viewport);
+}
+function attachLayout(root,panel){
+  const host=globalThis.window;
+  let preferred=null,gesture=null,shown=false;
+  try{const saved=JSON.parse(host?.localStorage.getItem(LAYOUT_KEY)??'null');if(validLayout(saved))preferred=saved;}catch{}
+  const viewport=()=>({w:host?.innerWidth??0,h:host?.innerHeight??0});
+  const save=()=>{try{if(preferred)host?.localStorage.setItem(LAYOUT_KEY,JSON.stringify(preferred));else host?.localStorage.removeItem(LAYOUT_KEY);}catch{}};
+  const apply=()=>{
+    if(!shown||!preferred){root.className='';root.style.left='';root.style.top='';panel.style.width='';panel.style.height='';return;}
+    const g=fitLayout(preferred,viewport());
+    root.className='sc-custom-layout';root.style.left=g.x+'px';root.style.top=g.y+'px';
+    panel.style.width=g.w+'px';panel.style.height=g.h+'px';
+  };
+  const rect=()=>{const r=panel.getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height};};
+  const finish=()=>{
+    if(!gesture)return;
+    const g=gesture;gesture=null;
+    if(g.changed)save();
+    try{if(root.hasPointerCapture?.(g.id))root.releasePointerCapture(g.id);}catch{}
+  };
+  const begin=(e,mode)=>{
+    if(!shown||!host||gesture||e.isPrimary===false||e.button!==0)return;
+    // Do not steal Reset or Minimize button presses from the header.
+    if(mode==='move'&&e.target?.closest?.('button'))return;
+    const g=rect();if(!validLayout(g))return;
+    gesture={id:e.pointerId,x:e.clientX,y:e.clientY,start:g,mode,changed:false};
+    e.preventDefault();
+    try{root.setPointerCapture(e.pointerId);}catch{gesture=null;}
+  };
+  const move=e=>{
+    if(!gesture||gesture.id!==e.pointerId)return;
+    const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
+    if(!gesture.changed&&Math.abs(dx)+Math.abs(dy)<3)return;
+    gesture.changed=true;preferred=changeLayout(gesture.start,gesture.mode,dx,dy,viewport());apply();
+    e.preventDefault();
+  };
+  const end=e=>{if(gesture?.id===e.pointerId)finish();};
+  const keys=(e,mode)=>{
+    if(!shown||!host)return;
+    const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!d)return;
+    e.preventDefault();e.stopPropagation();
+    const step=e.shiftKey?40:10;
+    preferred=changeLayout(rect(),mode,d[0]*step,d[1]*step,viewport());apply();save();
+  };
+  const resize=()=>{finish();apply();};
+  root.addEventListener('pointermove',move);root.addEventListener('pointerup',end);
+  root.addEventListener('pointercancel',end);root.addEventListener('lostpointercapture',end);
+  host?.addEventListener('resize',resize);
+  function grip(mode,label){
+    const b=el('button','sc-resize-grip sc-resize-'+mode);
+    b.type='button';b.hidden=true;b.setAttribute('aria-label',label);b.title=label+' (or arrow keys)';
+    b.addEventListener('pointerdown',e=>begin(e,mode));
+    b.addEventListener('keydown',e=>keys(e,mode));return b;
+  }
+  const left=grip('sw','Resize from bottom left'),right=grip('se','Resize from bottom right');
+  root.append(left,right);
+  return {
+    show(value){if(!value)finish();shown=value;left.hidden=!value;right.hidden=!value;apply();},
+    header(node,handle){node.addEventListener('pointerdown',e=>begin(e,'move'));handle.addEventListener('keydown',e=>keys(e,'move'));},
+    reset(){finish();preferred=null;save();apply();},
+    destroy(){finish();host?.removeEventListener('resize',resize);}
+  };
+}
 export function installPanel(bridge){
   if(typeof document==='undefined'||!document.body)return null;
   if(document.getElementById('silvercore-panel-root'))return null;
@@ -47,11 +130,12 @@ export function installPanel(bridge){
   const launcher=button('SilverCore','sc-launch',()=>{open=true;render(true);});launcher.setAttribute('aria-expanded','false');
   const panel=el('section','sc-panel');panel.setAttribute('aria-label','SilverCore combat');panel.hidden=true;
   root.append(launcher,panel);document.body.append(root);
+  const layout=attachLayout(root,panel);
   let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true;
   function refresh(){render(false);}
   function render(force=false){
     const view=bridge.view();
-    if(!view){root.hidden=true;open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;return;}
+    if(!view){layout.show(false);root.hidden=true;open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;return;}
     const {key,state:s,busy,entries,panelOnly,syncRequired,ready}=view;
     if(lastKey!==key){lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
     const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length]);
@@ -61,13 +145,15 @@ export function installPanel(bridge){
     lastStamp=stamp;
     root.hidden=false;
     launcher.textContent=s.outcome?'SilverCore · '+s.outcome:'SilverCore · R'+s.round+' · '+nameOf(s,s.next);
-    launcher.hidden=open;launcher.setAttribute('aria-expanded',String(open));panel.hidden=!open;
+    launcher.hidden=open;launcher.setAttribute('aria-expanded',String(open));panel.hidden=!open;layout.show(open);
     if(!open)return;
     const scroll=panel.scrollTop;panel.replaceChildren();
     const header=el('header','sc-header');
-    const heading=el('div');heading.append(el('h2','sc-title','SilverCore'),el('p','sc-subtitle','Sandbox · '+s.encounter));
+    const heading=el('div','sc-drag-heading');heading.tabIndex=0;heading.setAttribute('aria-label','Move combat panel with arrow keys');heading.title='Drag to move, or use arrow keys';heading.append(el('h2','sc-title','SilverCore'),el('p','sc-subtitle','Sandbox · '+s.encounter));
     const close=button('Minimize','sc-quiet',()=>{open=false;render(true);});close.setAttribute('aria-label','Minimize combat panel');
-    header.append(heading,close);panel.append(header);
+    const controls=el('div','sc-window-controls');
+    const reset=button('Reset','sc-quiet',()=>layout.reset());reset.title='Reset panel size and position';reset.setAttribute('aria-label','Reset panel size and position');
+    controls.append(reset,close);header.append(heading,controls);layout.header(header,heading);panel.append(header);
     const top=el('div','sc-turn');
     const turnText=el('div');turnText.append(el('div','sc-overline','ROUND '+s.round+' · '+s.actions+' ACTIONS'),el('h3','',s.outcome??nameOf(s,s.next)));
     top.append(turnText,el('span','sc-pill '+(s.nextController==='PLAYER'?'sc-you':''),s.outcome?'ENDED':s.nextController==='PLAYER'?'YOUR TURN':'GM TURN'));panel.append(top);
@@ -153,5 +239,5 @@ export function installPanel(bridge){
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&open){open=false;render(true);}});
   const timer=setInterval(onRefresh,750);
   onRefresh();
-  return {refresh:onRefresh,destroy(){clearInterval(timer);root.remove();}};
+  return {refresh:onRefresh,destroy(){clearInterval(timer);layout.destroy();root.remove();}};
 }
