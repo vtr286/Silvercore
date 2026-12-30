@@ -3,18 +3,52 @@ import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
 const sessions=new Map();
-let panel=null,generationBusy=false,safetyReady=false;
+let panel=null,safetyReady=false;
+const generationGate=createGenerationGate();
 const redraw=()=>panel?.refresh();
 function latestUserText(){
   const chat=context().chat;if(!Array.isArray(chat))return '';
   for(let i=chat.length-1;i>=0;i--)if(chat[i]?.is_user===true&&typeof chat[i].mes==='string')return chat[i].mes;
   return '';
 }
+// A generation event can be lost when a tool loop completes. Reconcile
+// its latch with the host's actual generation state (or the send/stop UI).
+export function createGenerationGate(now=()=>Date.now()){
+  let latched=false,idleSince=null;
+  return {
+    started(){latched=true;idleSince=null;},
+    finished(){latched=false;idleSince=null;},
+    busy(host,ui){
+      const signal=typeof host==='boolean'?host:ui==='BUSY'?true:ui==='IDLE'?false:null;
+      if(signal===true){latched=true;idleSince=null;return true;}
+      if(!latched)return false;
+      if(signal!==false){idleSince=null;return true;}
+      // Require stable evidence of idle after a start, not a timeout alone.
+      // Covers short gaps between tool calls or a delayed send-button update.
+      if(idleSince===null)idleSince=now();
+      if(now()-idleSince<1500)return true;
+      latched=false;idleSince=null;return false;
+    }
+  };
+}
+function shown(node){
+  if(!node||!node.getClientRects().length)return false;
+  for(let n=node;n&&n.nodeType===1;n=n.parentElement){
+    const c=getComputedStyle(n);
+    if(n.hidden||c.visibility==='hidden'||c.visibility==='collapse'||c.display==='none'||(c.opacity!==''&&Number(c.opacity)===0) )return false;
+  }
+  return true;
+}
 function busy(){
-  if(generationBusy)return true;
-  if(typeof document==='undefined')return false;
-  const stop=document.getElementById('mes_stop');
-  return Boolean(stop&&stop.getClientRects().length&&getComputedStyle(stop).visibility!=='hidden'&&getComputedStyle(stop).display!=='none');
+  let host=null;
+  try{const ctx=context();if(typeof ctx.isGenerating==='function'){const v=ctx.isGenerating();if(typeof v==='boolean')host=v;}}catch{}
+  let ui='UNKNOWN';
+  if(host===null&&typeof document!=='undefined'){
+    const stop=document.getElementById('mes_stop'),send=document.getElementById('send_but');
+    if(shown(stop))ui='BUSY';
+    else if(stop&&send&&shown(send)&&!send.disabled&&send.getAttribute?.('aria-disabled')!=='true')ui='IDLE';
+  }
+  return generationGate.busy(host,ui);
 }
 const context=()=>globalThis.SillyTavern.getContext();
 function chatKey(){
@@ -184,11 +218,11 @@ function panelHandoff(req){
 function connectPanel(){
   if(typeof document==='undefined')return;
   const {eventSource,event_types:t}=context();
-  safetyReady=Boolean(eventSource?.on&&t?.GENERATION_STARTED&&t?.GENERATION_ENDED);
-  if(safetyReady){
-    eventSource.on(t.GENERATION_STARTED,()=>{generationBusy=true;redraw();});
-    eventSource.on(t.GENERATION_ENDED,()=>{generationBusy=false;redraw();});
-    if(t.GENERATION_STOPPED)eventSource.on(t.GENERATION_STOPPED,()=>{generationBusy=false;redraw();});
+  safetyReady=Boolean(typeof context().isGenerating==='function'||(eventSource?.on&&t?.GENERATION_STARTED&&t?.GENERATION_ENDED));
+  if(eventSource?.on&&t){
+    if(t.GENERATION_STARTED)eventSource.on(t.GENERATION_STARTED,()=>{generationGate.started();redraw();});
+    if(t.GENERATION_ENDED)eventSource.on(t.GENERATION_ENDED,()=>{generationGate.finished();redraw();});
+    if(t.GENERATION_STOPPED)eventSource.on(t.GENERATION_STOPPED,()=>{generationGate.finished();redraw();});
     if(t.CHAT_CHANGED)eventSource.on(t.CHAT_CHANGED,redraw);
   }
   panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff});

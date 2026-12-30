@@ -1,4 +1,4 @@
-SILVERCORE 0.2.2 — JRPG SANDBOX
+SILVERCORE 0.2.3 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
@@ -6,16 +6,23 @@ UPDATE VIA GITHUB (existing GitHub-installed extension)
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.2.2").
+2. Commit changes (e.g. "SilverCore v0.2.3").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.2.2. Open a NEW disposable test chat with function
+4. Verify version 0.2.3. Open a NEW disposable test chat with function
    calling enabled. Do not resume a prior in-memory sandbox encounter.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
 
-NEW IN 0.2.2: MOVABLE, RESIZABLE PANEL
+NEW IN 0.2.3: GENERATION-LOCK RECOVERY
+When a generation-end event is missing, the panel now reconciles the
+lock with SillyTavern’s live generation API (if exposed) or its
+visible Send/Stop controls. Stable idle evidence for at least 1.5
+seconds releases a stale lock; time alone cannot release it. Actual
+turn, controller, action, target and duplicate validation are unchanged.
+
+MOVABLE, RESIZABLE PANEL
 Drag the title/header to position the open panel. Drag either bottom
 corner grip to resize width and height (mouse, touch or pen). The
 header and handles stay available while the contents scroll. Reset
@@ -184,9 +191,8 @@ equipment triggers, class/progression, recovery, revival, AOE,
 mixed components, persistent saves or campaign protection yet.
 No external network requests by this extension. Tool enforcement
 cannot guarantee AI calls or truthful narration. Verify actual results.
-41 automated Node tests pass (node --test tests.mjs panel-tests.mjs),
-including 39 engine/adapter regressions, expanded mock DOM/host
-integration with drag/resize/reset/minimize and a geometry test. The
-actual browser rendering test could not run in the build environment.
-The prior 0.2.1 panel was confirmed visible on the user’s installation;
-0.2.2 pointer interaction and touch layout still need a live check.
+42 automated Node tests pass (node --test tests.mjs panel-tests.mjs),
+including 39 engine/adapter regressions and mock DOM/host checks for
+layout, stale generation lock recovery, and active-generation safety.
+The 0.2.2 panel was confirmed visible and movable on the user’s
+installation. The 0.2.3 lock recovery needs a live SillyTavern test.

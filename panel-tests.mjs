@@ -15,13 +15,16 @@ class Node {
 const descendants=n=>[n,...n.children.flatMap(descendants)];
 test('panel integration: direct actions, locks, sync, handoff, delegation and chat isolation',async()=>{
  const body=new Node('body');const input=new Node('textarea');input.id='send_textarea';body.append(input);
+ const send=new Node('button'),stop=new Node('button');send.id='send_but';stop.id='mes_stop';
+ send.nodeType=stop.nodeType=1;send.getClientRects=()=>send.hidden?[]:[{}];stop.getClientRects=()=>stop.hidden?[]:[{}];stop.hidden=true;body.append(send,stop);
+ globalThis.getComputedStyle=()=>({display:'block',visibility:'visible',opacity:'1'});
  globalThis.document={body,createElement:t=>new Node(t),getElementById:id=>descendants(body).find(n=>n.id===id),addEventListener(){}};
  const storage=new Map(),windowEvents={};
  globalThis.window={innerWidth:1000,innerHeight:800,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener:(k,f)=>windowEvents[k]=f,removeEventListener:k=>delete windowEvents[k]};
  const listeners={},tools={};const emit=n=>{for(const f of listeners[n]??[])f()};
  const ctx={chatId:'one',characterId:0,characters:[{avatar:'test.png'}],chat:[],event_types:{APP_READY:'ready',GENERATION_STARTED:'start',GENERATION_ENDED:'end',GENERATION_STOPPED:'stop',CHAT_CHANGED:'chat'},eventSource:{on(n,f){(listeners[n]??=[]).push(f)}},registerFunctionTool(t){tools[t.name]=t}};
  globalThis.SillyTavern={getContext:()=>ctx};
- const originalInterval=globalThis.setInterval;globalThis.setInterval=(...a)=>originalInterval(...a).unref();
+ const originalInterval=globalThis.setInterval,originalNow=Date.now;let time=1000,poll;Date.now=()=>time;globalThis.setInterval=(fn,...a)=>{poll=fn;return originalInterval(fn,...a).unref();};
  try{
  await import('./index.js');emit('ready');
  const call=async(n,a)=>JSON.parse(await tools[n].action(a)), push=m=>ctx.chat.push({is_user:true,mes:m,send_date:String(ctx.chat.length)});
@@ -54,9 +57,16 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  // Reset restores actual responsive CSS defaults; no action consumed.
  click('Reset');assert.equal(storage.size,0);assert.equal(root.style.left,'');assert.equal(panel.style.height,'');
  assert.equal((await state()).state.actions,0);
- emit('start');assert.ok(root.textContent.includes('GM response in progress.'));
+ stop.hidden=false;send.hidden=true;emit('start');assert.ok(root.textContent.includes('GM response in progress.'));
  push('Continue until V');assert.equal((await act(1,'E2','venom_bite','V')).ok,true);assert.equal((await act(1,'E3','shadow_bolt','V')).ok,true);
- assert.ok(!find('button','Shield Bash 4 MP'));emit('end');assert.ok(root.textContent.includes('YOUR TURN'));
+ assert.ok(!find('button','Shield Bash 4 MP'));
+ // Replicate live bug: no GENERATION_ENDED event after the two tool calls.
+ time+=5000;poll();assert.ok(!find('button','Shield Bash 4 MP'));
+ stop.hidden=true;send.hidden=false;poll();assert.ok(!find('button','Shield Bash 4 MP'));
+ time+=1600;poll();assert.ok(find('button','Shield Bash 4 MP'));assert.ok(root.textContent.includes('YOUR TURN'));
+ // A new generation immediately hides player actions again.
+ emit('start');stop.hidden=false;send.hidden=true;poll();assert.ok(!find('button','Shield Bash 4 MP'));
+ stop.hidden=true;send.hidden=false;emit('end');assert.ok(find('button','Shield Bash 4 MP'));
  const cb=all().find(n=>n.type==='checkbox');cb.checked=true;cb.dispatchEvent({type:'change'});
  push('I attack Scout');assert.equal((await act(1,'V','attack','E2')).code,'PANEL_ONLY');
  click('Shield Bash 4 MP');click('Scout');const old=click('Execute Shield Bash');old.click();
@@ -73,7 +83,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  let y=await state();assert.equal(y.state.actions,6);assert.equal(y.state.next,'E3');assert.equal(y.state.delegatedActor,null);assert.equal(y.state.actors.find(a=>a.id==='V').hp,48);
  ctx.chatId='two';emit('chat');assert.equal(root.hidden,true);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
- }finally{globalThis.setInterval=originalInterval;delete globalThis.window;}
+ }finally{globalThis.setInterval=originalInterval;Date.now=originalNow;delete globalThis.window;delete globalThis.getComputedStyle;}
 });
 
 test('floating layout clamps drag, resize handles, and small viewports',()=>{
@@ -83,4 +93,14 @@ test('floating layout clamps drag, resize handles, and small viewports',()=>{
  assert.deepEqual(changeLayout(g,'sw',-500,50,viewport),{x:7,y:140,w:693,h:500});
  assert.deepEqual(changeLayout(g,'sw',999,-999,viewport),{x:400,y:140,w:300,h:210});
  assert.deepEqual(fitLayout(g,{w:240,h:180}),{x:7,y:7,w:226,h:166});
+});
+
+test('generation gate respects live API, visible busy, missing events and unknown UI',async()=>{
+ const {createGenerationGate}=await import('./index.js');let time=0;const g=createGenerationGate(()=>time);
+ g.started();assert.equal(g.busy(null,'UNKNOWN'),true);time+=10000;assert.equal(g.busy(null,'UNKNOWN'),true);
+ assert.equal(g.busy(null,'IDLE'),true);time+=1000;assert.equal(g.busy(null,'BUSY'),true);
+ time+=10000;assert.equal(g.busy(null,'IDLE'),true);time+=1500;assert.equal(g.busy(null,'IDLE'),false);
+ g.started();assert.equal(g.busy(true,'IDLE'),true);time+=10000;assert.equal(g.busy(true,'IDLE'),true);
+ assert.equal(g.busy(false,'BUSY'),true);time+=1500;assert.equal(g.busy(false,'BUSY'),false);
+ g.started();g.finished();assert.equal(g.busy(null,'BUSY'),true);g.finished();assert.equal(g.busy(null,'IDLE'),false);
 });
