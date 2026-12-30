@@ -2,7 +2,7 @@
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
-import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES} from './generator.js';
+import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS} from './generator.js';
 import {setupBattle} from './encounter.js';
 import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
 const sessions=new Map(),loadErrors=new Map();
@@ -147,8 +147,8 @@ function compact(s,read=false){
     targets:b.targets,...(b.targetNotes?{targetNotes:b.targetNotes}:{})
   }));
   return {round:s.round,next:s.next,nextController:s.nextController,actions:s.actions,
-    outcome:s.outcome,...(s.controlledAlive.length===0?{controlledAlive:[]}:{}),
-    ...(read?{sandbox:s.sandbox,version:s.version,encounter:s.encounter,opening:s.opening,formation:s.formation,order:s.order,done:s.done,pending:s.pending,skipped:s.skipped,controlMode:s.controlMode,controlledIds:s.controlledIds,delegatedActor:s.delegatedActor,playerDown:s.playerDown}:{}),
+    outcome:s.outcome,...((s.actors.find(a=>a.id===s.next)?.roundActions??1)>1?{nextActionIndex:s.actions}:{}),...(s.controlledAlive.length===0?{controlledAlive:[]}:{}),
+    ...(read?{sandbox:s.sandbox,version:s.version,encounter:s.encounter,opening:s.opening,formation:s.formation,order:s.order,...(s.turnSlots?{turnSlots:s.turnSlots}:{}),done:s.done,pending:s.pending,skipped:s.skipped,controlMode:s.controlMode,controlledIds:s.controlledIds,delegatedActor:s.delegatedActor,playerDown:s.playerDown}:{}),
     ledger:s.ledger,nextAbilities,...(s.unavailableAbilities.length?{unavailableAbilities:s.unavailableAbilities}:{})};
 }
 function briefEvent(e){
@@ -319,6 +319,7 @@ function panelHandoff(req){
     ...(local.length?['Already committed locally: '+local.join(' / ')]:[]),
     'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
     'Ledger: '+state.ledger.replaceAll('\n','; '),
+    ...((state.actors.find(a=>a.id===state.next)?.roundActions??1)>1?['Multi-slot turn: pass actionIndex '+state.actions+' to SilverCoreAct. Update from each result.']:[]),
     'Legal next: '+state.nextAbilities.map(a=>a.id+' -> '+a.targets.join(',')).join(' / '),
     state.controlledAlive.length?'Continue only GM turns until PLAYER or end.':'I authorize continuing GM turns while all controlled actors are down; stop at any PLAYER turn or end.',
     'Use tool results, stop at PLAYER, narrate only committed actions. No campaign writes.)'].join('\n');
@@ -344,6 +345,8 @@ function resolve(session,args){
   const before=session.battle.state();
   const marker=userMessageKey();
   const syncError=syncGuard(session,before,args);if(syncError)return syncError;
+  if(args.actor===before.next&&args.round===before.round&&(before.actors.find(a=>a.id===before.next)?.roundActions??1)>1&&args.actionIndex!==before.actions)
+    return response({...error('ACTION_INDEX_REQUIRED','For a multi-slot actor, use actionIndex equal to current actions (see nextActionIndex in COMPACT). Never replay an earlier slot.'),state:before},modeOf(args,session));
   if(session.panelOnly&&before.nextController==='PLAYER'&&args.actor===before.next&&args.round===before.round)
     return response({...error('PANEL_ONLY','Player turn locked to combat panel; do not call Act.'),state:before},modeOf(args,session));
   // Only block an otherwise current player turn; stale/out-of-order attempts still get engine errors.
@@ -391,7 +394,7 @@ function register(){
   registerFunctionTool({
     name:'SilverCoreGenerate',displayName:'SilverCore — Generate Encounter Draft',
     description:'Read-only sandbox draft generation when the player requests it. GM maps narrative context to biome, opening, family and difficulty. BOSS only on explicit player-approved boss intent. partyJson must be an explicit approved allied actor array or full exported editor config (only allies used); never infer or invent party stats, levels or abilities. Return draft for review and import; do not start an encounter, mutate combat, update trackers or claim balance is guaranteed.',
-    parameters:schema({partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
+    parameters:schema({partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},terrain:{type:'string',enum:[...TERRAIN]},condition:{type:'string',enum:[...CONDITIONS]},time:{type:'string',enum:[...TIMES]},bossComposition:{type:'string',enum:[...BOSS_COMPOSITIONS]},enemyNames:{type:'array',items:{type:'string',maxLength:80},maxItems:6},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
     action:asJSON(({partyJson,...options})=>{
       try{
         if(typeof partyJson!=='string'||new TextEncoder().encode(partyJson).length>180000)throw new Error('Explicit approved party JSON required (maximum 180 KB).');
@@ -410,8 +413,8 @@ function register(){
   });
   registerFunctionTool({
     name:'SilverCoreAct',displayName:'SilverCore — Resolve Action',
-    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control. Panel actions already committed; SYNC_REQUIRED means read State; PANEL_ONLY means wait for player tap.',
-    parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'},report:{type:'string',enum:modes}},['round','actor','ability','target']),
+    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target. Multi-slot enemies require actionIndex equal to current state.actions (nextActionIndex in COMPACT); follow next after every success. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control. Panel actions already committed; SYNC_REQUIRED means read State; PANEL_ONLY means wait for player tap.',
+    parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'},actionIndex:{type:'integer',minimum:0},report:{type:'string',enum:modes}},['round','actor','ability','target']),
     shouldRegister:()=>Boolean(current()),action:asJSON(args=>resolve(current(),args)),stealth:false,
   });
   registerFunctionTool({

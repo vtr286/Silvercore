@@ -23,14 +23,14 @@ function meter(label,value,max,kind){
 function actorCard(a,s,info,inspect){
   const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':''));
   const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
-  const meta=el('div','sc-unit-meta');meta.append(el('span','',s.formation?a.row:'') ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);
+  const meta=el('div','sc-unit-meta');meta.append(el('span','',(s.formation?a.row:'')+(a.rank&&a.rank!=='NORMAL'?' · '+a.rank:'')+((a.roundActions??1)>1?' · '+a.roundActions+' slots/R':'')) ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);
   card.append(meter('HP',a.hp,a.maxHP,a.hp/a.maxHP<=.25?'sc-low':'sc-hp'));
   if(a.maxMP>0)card.append(meter('MP',a.mp,a.maxMP,'sc-mp'));
   const effects=el('div','sc-statuses');
   if(a.hp===0)effects.append(info('DOWN',statusHelp({status:'DOWN'}),'sc-status sc-bad'));
   else{
     if(a.defending)effects.append(info('DEFEND',statusHelp({status:'DEFEND'}),'sc-status sc-good'));
-    for(const e of a.statuses??[])effects.append(info(statusLabel(e),statusHelp(e),'sc-status '+(['REGEN','BARRIER','WARD','PROTECT','SHELL','MIGHT','EMPOWER','HASTE'].includes(e.status)?'sc-good':'sc-bad')));
+    for(const e of a.statuses??[])effects.append(info(statusLabel(e),statusHelp(e),'sc-status '+(['REGEN','BARRIER','WARD','PROTECT','SHELL','MIGHT','EMPOWER','HASTE','RESOLVE'].includes(e.status)?'sc-good':'sc-bad')));
   }
   if(effects.childElementCount)card.append(effects);
   if(a.side==='ALLY'){
@@ -221,9 +221,10 @@ export function installPanel(bridge){
     const turnText=el('div');turnText.append(el('div','sc-overline','ROUND '+s.round+' · '+s.actions+' ACTIONS'),el('h3','',s.outcome??nameOf(s,s.next)));
     top.append(turnText,el('span','sc-pill '+(s.nextController==='PLAYER'?'sc-you':''),s.outcome?'ENDED':s.nextController==='PLAYER'?'YOUR TURN':'GM TURN'));panel.append(top);
     const order=el('div','sc-order');order.setAttribute('aria-label','Turn order');
-    for(const id of s.order){
-      const cls='sc-order-chip'+(s.next===id?' sc-now':'')+(s.done.includes(id)||s.skipped.includes(id)?' sc-spent':'');
-      const name=(s.skipped.includes(id)?'↷ ':s.done.includes(id)?'✓ ':'')+nameOf(s,id);
+    for(const slot of s.turnSlots??s.order.map(id=>({id,state:s.next===id?'NEXT':s.skipped.includes(id)?'SKIPPED':s.done.includes(id)?'DONE':'PENDING'}))){
+      const {id,state}=slot;
+      const cls='sc-order-chip'+(state==='NEXT'?' sc-now':'')+(['DONE','SKIPPED','CANCELLED'].includes(state)?' sc-spent':'');
+      const name=(state==='SKIPPED'?'↷ ':state==='DONE'?'✓ ':'')+nameOf(s,id);
       const ally=s.actors.find(a=>a.id===id&&a.side==='ALLY');
       const step=ally?button(name,cls+' sc-inspect-chip',()=>showInspector(id)):el('span',cls,name);
       if(ally){step.title='Inspect '+ally.name+' abilities';step.setAttribute('aria-label','Inspect '+ally.name+' abilities from turn order');}

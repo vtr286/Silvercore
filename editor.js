@@ -1,12 +1,12 @@
 import {getScenario,SCENARIO_IDS} from './scenarios.js';
-import {BIOMES,FAMILIES,DIFFICULTIES,generateEncounter,makeSeed} from './generator.js';
+import {BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS,generateEncounter,makeSeed} from './generator.js';
 import {blankActor,blankAbility,validateCustom,parseConfig,MAX_ACTORS_PER_SIDE} from './encounter.js';
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n};
 const btn=(text,fn,cls='sc-secondary')=>{const n=el('button',cls,text);n.type='button';n.addEventListener('click',fn);return n};
 const copy=o=>structuredClone(o);
 export function createEditor(host,origin,callbacks){
  let draft=getScenario('STATUS'),mode='FULL_PARTY',picked=new Set(),pending=new Map(),expanded=new Set(),notice='',jsonOpen=false;
- let generatorOpen=true,gen={biome:'FOREST',family:'AUTO',difficulty:'NORMAL',level:1,count:0,seed:''},preview=null;
+ let generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',level:1,count:0,seed:''},preview=null;
  const rerender=()=>render();
  const field=(title,value,set,options)=>{const label=el('label','sc-edit-field');label.append(el('span','',title));
   const n=el(options?'select':'input');if(options){for(const v of options){const o=el('option','',v===null?'None':String(v));o.value=v===null?'__NONE__':String(v);n.append(o)}n.value=value===null?'__NONE__':String(value)}
@@ -35,7 +35,7 @@ export function createEditor(host,origin,callbacks){
   const generate=el('details','sc-details sc-generator');generate.open=generatorOpen;generate.addEventListener('toggle',()=>generatorOpen=generate.open);
   generate.append(el('summary','','Generate encounter'),el('p','sc-hint','Uses the draft party exactly as entered. Edit its HP/MP, stats and abilities below first. Choose the environment and difficulty; the GM decides whether combat fits the story.'));
   const genFields=el('div','sc-edit-grid');
-  genFields.append(field('Environment',gen.biome,v=>gen.biome=v,BIOMES),field('Enemy family',gen.family,v=>gen.family=v,FAMILIES),field('Difficulty',gen.difficulty,v=>gen.difficulty=v,DIFFICULTIES),field('Party level (1–100)',gen.level,v=>gen.level=v),field('Enemy count (0 = Auto)',gen.count,v=>gen.count=v),field('Seed (blank = random)',gen.seed,v=>gen.seed=v));
+  genFields.append(field('Environment',gen.biome,v=>gen.biome=v,BIOMES),field('Local terrain',gen.terrain,v=>gen.terrain=v,TERRAIN),field('Condition',gen.condition,v=>gen.condition=v,CONDITIONS),field('Time',gen.time,v=>gen.time=v,TIMES),field('Boss composition (BOSS only)',gen.bossComposition,v=>gen.bossComposition=v,BOSS_COMPOSITIONS),field('Enemy family',gen.family,v=>gen.family=v,FAMILIES),field('Difficulty',gen.difficulty,v=>gen.difficulty=v,DIFFICULTIES),field('Party level (1–100)',gen.level,v=>gen.level=v),field('Enemy count (0 = Auto)',gen.count,v=>gen.count=v),field('Seed (blank = random)',gen.seed,v=>gen.seed=v));
   generate.append(genFields);
   const genButtons=el('div','sc-editor-toolbar');
   const generateDraft=(fresh)=>{try{
@@ -52,7 +52,12 @@ export function createEditor(host,origin,callbacks){
   generate.append(genButtons);
   if(preview){
     const summary=el('div','sc-generator-preview');summary.append(el('strong','','Generation snapshot · '+preview.difficulty+' · '+preview.biome),el('p','sc-hint','Seed '+preview.seed+' · enemy level '+preview.enemyLevel+' · party readiness '+preview.readiness+'% (HP '+preview.partyHPPercent+'%, MP '+preview.partyMPPercent+'%). Snapshot reflects generation, not later edits.'));
-    for(const unit of preview.enemies){const row=el('div','sc-generator-unit');row.append(el('strong','',unit.name+' · '+unit.family+' · Lv '+unit.level),el('div','sc-hint',unit.row+' · HP '+unit.hp+' · MP '+unit.mp+' · ATK '+unit.atk+' · MATK '+unit.matk+' · DEF '+unit.def+' · MDEF '+unit.mdef+' · SPD '+unit.spd),el('div','sc-hint',unit.abilities.join(' · ')));summary.append(row)}
+    for(const unit of preview.enemies){const row=el('div','sc-generator-unit');row.append(el('strong','',unit.name+' · '+unit.family+' · '+unit.rank+' · Lv '+unit.level),el('div','sc-hint',unit.row+' · '+unit.roundActions+' slot(s)/round'+(unit.resolve?' · Resolve':'')+' · HP '+unit.hp+' · MP '+unit.mp+' · ATK '+unit.atk+' · MATK '+unit.matk+' · DEF '+unit.def+' · MDEF '+unit.mdef+' · SPD '+unit.spd),el('div','sc-hint',unit.abilities.join(' · ')));summary.append(row)}
+    if(preview.probes.length){
+      summary.append(el('strong','','Local balance probe · '+preview.enemySlots+' enemy slots/round'));
+      for(const p of preview.probes)summary.append(el('p','sc-hint',p.policy+' · '+p.outcome+' · R'+p.round+' · '+p.actions+' actions · '+p.alliesDown+' down · '+p.partyHPPercent+'% starting HP · '+(p.partyMPPercent??'—')+'% starting MP · enemy damage '+p.enemyDamage));
+      summary.append(el('p','sc-hint','Two bounded sample policies, not win probabilities. Adjustment: '+preview.adjustment));
+    }
     for(const warning of preview.warnings)summary.append(el('p','sc-hint',warning));generate.append(summary);
   }
   host.append(generate);
@@ -65,6 +70,7 @@ export function createEditor(host,origin,callbacks){
     const sum=el('summary','',a.name+' · '+a.id+(a.player?' · Primary':''));card.append(sum);
     const grid=el('div','sc-edit-grid');grid.append(field('ID',a.id,v=>a.id=v),field('Name',a.name,v=>a.name=v),field('Row',a.row,v=>a.row=v,['FRONT','BACK']));
     for(const [k,title] of [['hp','Current HP'],['maxHP','Max HP'],['mp','Current MP'],['maxMP','Max MP'],['atk','ATK'],['matk','MATK'],['def','DEF'],['mdef','MDEF'],['spd','SPD'],['per','PER'],['grd','GRD'],['guardProficiency','Guard proficiency'],['wis','WIS'],['healBonus','Healing bonus']])grid.append(field(title,a[k],v=>a[k]=v));
+    if(side==='ENEMY')grid.append(field('Rank',a.rank??'NORMAL',v=>a.rank=v,['NORMAL','ELITE','BOSS']),field('Actions per round (1–3)',a.roundActions??1,v=>a.roundActions=v),checkbox('Resolve after disabled turn',a.resolve??false,v=>a.resolve=v));
     card.append(grid);
     if(side==='ALLY'){
       const primary=btn(a.player?'Primary player':'Set as primary',()=>{draft.actors.forEach(x=>x.player=x===a);picked.delete(a);render()});primary.disabled=a.player;card.append(primary);

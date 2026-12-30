@@ -1,20 +1,80 @@
-SILVERCORE 0.5.0 — JRPG SANDBOX
+SILVERCORE 0.5.1 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
-1. Download this ZIP, extract it, and upload all seventeen files inside
+1. Download this ZIP, extract it, and upload all nineteen files inside
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.5.0").
+2. Commit changes (e.g. "SilverCore v0.5.1").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.5.0. Open a disposable test chat with function
+4. Verify version 0.5.1. Open a disposable test chat with function
    calling enabled. Prior 0.3.1 fixed-scenario saves can still replay;
    test new custom encounters in a fresh chat first.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
+
+NEW IN 0.5.1: ENCOUNTER BALANCE & ECOLOGY (SANDBOX)
+- 38 environments, 14 families (+ AUTO), terrain, condition, time.
+  These structured inputs weight plausible families and elemental
+  themes. They do not model terrain physics, weather or travel.
+- Varied rank- and family-specific names; no universal Sovereign
+  suffix. Edit enemy Name in the roster. The GM draft tool also
+  accepts optional enemyNames (ordered exact names).
+- Family-specific legal abilities and affinities, with existing
+  DAMAGE, HEAL, STATUS and damage-triggered effects. Casters now
+  have a nonspell physical fallback. No new AoE or probabilities.
+- Difficulty and enemy count are independent. Undernumbered enemy
+  groups receive additional initiative slots (maximum 3 per actor);
+  the generated total approaches party size, with fewer for EASY.
+  Actual enemy attack pressure scales using the total slots.
+- Solo, outnumbered, or elite/boss enemies receive Resolve.
+  A skipped STUN/FREEZE/SLEEP slot clears those disabling statuses
+  and grants RESOLVE until the enemy completes an action. During
+  Resolve, further hard denial is blocked; damage still works.
+  Other existing statuses retain old rules. Legacy encounters do
+  not gain these mechanics automatically.
+- Rank, actions per round, and Resolve are editable in the enemy
+  roster. Rank is descriptive; roundActions/resolve govern actual
+  mechanics. A boss can have 1–3 action slots; each slot spends
+  normal MP and can be skipped. Round-end effects tick once per
+  round, not once per slot.
+- BOSS composition: SOLO (1), ADDS (boss + normal/elite), MULTIPLE
+  (two bosses + optional normal enemies), AUTO (seeded choice or
+  inferred from chosen count). Explicit count supports 1–6, subject
+  to matching composition. No automatic narrative trigger or phases.
+- Two bounded local policy simulations (PRESSURE and CONTROL,
+  maximum 96 committed actions each) appear in the generation
+  snapshot. They are deterministic sample outcomes, not win rates.
+  An exceptionally easy HARD/ELITE/BOSS gets one modest pressure
+  increase; an EASY/NORMAL losing both samples gets one reduction.
+  Preview warnings identify comfortable wins or simulation limits.
+  Review the final draft yourself. Policies are heuristic and may
+  underestimate or overestimate tactical players, especially
+  unusual builds. No model calls, no live state changes.
+
+GM HANDOFF: MULTIPLE SLOTS
+The same enemy may appear multiple times in the turn order. Follow
+the exact next actor after each call. For a multi-slot actor, the
+SilverCoreAct tool now requires actionIndex == current state.actions;
+COMPACT includes nextActionIndex. This rejects stale retries even
+when the same actor has another slot in the same round. The panel
+handoff includes instructions. Legacy single-slot calls unchanged.
+Resolve and slot counts are visible in the panel. Existing 0.5.0
+saves replay the original mechanics and exact resolved stats; new
+definitions use optional rank/roundActions/resolve fields. Do not
+downgrade after starting a new 0.5.1 encounter.
+
+Suggested test: STATUS party, FOREST, HARD, count 1, level 4, seed
+983dfad6d4589f13. Compare to the old Wildwood Stalker stun-lock
+test. Then try BOSS / ADDS / count 3, or MULTIPLE / count 2.
+Generation seeds are version-specific: 0.5.1 will not regenerate
+the same draft as 0.5.0, but old saved exact drafts are compatible.
+
+The following 0.5.0 section is historical; the above supersedes its
+original single-boss constraint, family counts and balance behavior.
 
 NEW IN 0.5.0: CONTEXTUAL ENCOUNTER GENERATION (SANDBOX)
 No campaign data is read, inferred or written. Existing saves and

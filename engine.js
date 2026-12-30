@@ -1,5 +1,5 @@
-// SilverCore 0.5.0: deterministic JRPG combat, sandbox only. No I/O.
-export const VERSION = '0.5.0';
+// SilverCore 0.5.1: deterministic JRPG combat, sandbox only. No I/O.
+export const VERSION = '0.5.1';
 const OPENINGS = ['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const AFFINITIES = { VERY_WEAK:150, WEAK:125, NEUTRAL:100, RESIST:75, VERY_RESIST:50, IMMUNE:0, ABSORB:100 };
 const FORMS = ['SLASH','PIERCE','BLUNT'];
@@ -83,8 +83,12 @@ function validateConfig(config) {
   assert(Array.isArray(config.actors)&&config.actors.length>=2&&config.actors.length<=12,'Use 2–12 actors');
   const ids=new Set();
   for(const a of config.actors) {
-    keys(a,['id','name','side','player','row','hp','maxHP','mp','maxMP','atk','matk','def','mdef','spd','per','grd','guardProficiency','wis','healBonus','affinities','abilities','defending','susceptibilities'],'actor');
+    keys(a,['id','name','side','player','row','hp','maxHP','mp','maxMP','atk','matk','def','mdef','spd','per','grd','guardProficiency','wis','healBonus','affinities','abilities','defending','susceptibilities','roundActions','resolve','rank'],'actor');
     assert(label(a.id)&&label(a.name)&&!ids.has(a.id),'Invalid or duplicate actor ID'); ids.add(a.id);
+    if(own(a,'roundActions'))assert(a.side==='ENEMY'&&int(a.roundActions,1,3),'Enemy roundActions must be 1–3');
+    if(own(a,'resolve'))assert(a.side==='ENEMY'&&typeof a.resolve==='boolean','Enemy resolve must be boolean');
+    if(own(a,'rank'))assert(a.side==='ENEMY'&&['NORMAL','ELITE','BOSS'].includes(a.rank),'Invalid enemy rank');
+
     assert(['ALLY','ENEMY'].includes(a.side)&&typeof a.player==='boolean'&&(!a.player||a.side==='ALLY')&&row(a.row),'Invalid side/control/row');
     assert(int(a.maxHP,1,1000000)&&int(a.hp,0,a.maxHP)&&int(a.maxMP,0,1000000)&&int(a.mp,0,a.maxMP),'Invalid HP/MP');
     for(const k of ['atk','matk','def','mdef','spd','per','grd','wis','healBonus']) assert(int(a[k],0,1000000),'Missing or invalid '+k+' for '+a.id);
@@ -131,7 +135,7 @@ export function createBattle(config,control={}) {
   const policy=validateControl(actors,player,control);
   let delegatedActor=null;
   const controller=a=>a&&policy.ids.has(a.id)&&delegatedActor!==a.id?'PLAYER':'GM';
-  let round=1,order=[],done=[],skipped=[],pending=[],outcome=null,actions=0,lastAction=null;
+  let round=1,order=[],done=[],skipped=[],pending=[],pendingSlots=[],slotStates=[],outcome=null,actions=0,lastAction=null;
   const status=(a,id)=>a.statuses.find(e=>e.status===id);
   const factor=(a,id)=>status(a,id)?.factor??1;
   const effective=(a,stat)=>floorProduct(a[stat],...({atk:['WEAKEN','MIGHT'],matk:['EMPOWER'],def:['ARMOR_BREAK'],spd:['SLOW','HASTE']}[stat]??[]).map(id=>factor(a,id)));
@@ -153,6 +157,9 @@ export function createBattle(config,control={}) {
       events.push({type:'BLOCKED',actor:target.id,status:e.status,reason:warded(target,e.status)?'WARD':'IMMUNE'});return;
     }
     if(target.hp===0)return;
+    if(DENIAL.includes(e.status)&&status(target,'RESOLVE')){
+      events.push({type:'BLOCKED',actor:target.id,status:e.status,reason:'RESOLVE'});return;
+    }
     const entry={status:e.status};
     if(PERIODIC.includes(e.status)||DENIAL.includes(e.status))entry.remaining=e.duration;
     else entry.expiresRound=round+e.duration;
@@ -172,14 +179,19 @@ export function createBattle(config,control={}) {
   function checkOutcome(events){
     const allies=actors.some(a=>a.side==='ALLY'&&a.hp>0),enemies=actors.some(a=>a.side==='ENEMY'&&a.hp>0);
     if(allies&&enemies)return false;
-    outcome=allies?'VICTORY':'DEFEAT';pending=[];delegatedActor=null;
+    outcome=allies?'VICTORY':'DEFEAT';for(const i of pendingSlots)slotStates[i]='CANCELLED';pending=[];pendingSlots=[];delegatedActor=null;
     for(const a of actors){a.defending=false;a.statuses=[];}
     events.push({type:'END',outcome});return true;
   }
   function newRound(){
     const priority=a=>round===1&&c.opening==='PREEMPTIVE'?(a.side==='ALLY'?0:1):round===1&&c.opening==='AMBUSHED'?(a.side==='ENEMY'?0:1):0;
     order=actors.filter(a=>a.hp>0).sort((a,b)=>priority(a)-priority(b)||effective(b,'spd')-effective(a,'spd')||b.per-a.per||actors.indexOf(a)-actors.indexOf(b)).map(a=>a.id);
-    pending=[...order]; done=[]; skipped=[]; delegatedActor=null;
+    // Extra enemy slots are opt-in per actor; legacy fixtures retain identical initiative.
+    for(const a of actors.filter(a=>a.hp>0))for(let i=1;i<(a.roundActions??1);i++){
+      const last=order.lastIndexOf(a.id),at=Math.min(order.length,Math.max(last+2,Math.ceil(order.length*.6)));
+      order.splice(at,0,a.id);
+    }
+    pending=[...order];pendingSlots=order.map((_,i)=>i);slotStates=order.map(()=> 'PENDING'); done=[]; skipped=[]; delegatedActor=null;
   }
   function endRound(events){
     for(const a of actors){
@@ -212,21 +224,24 @@ export function createBattle(config,control={}) {
       const a=byId(pending[0]);a.defending=false;
       const blockers=a.statuses.filter(e=>DENIAL.includes(e.status));
       if(!blockers.length)return;
-      pending.shift();skipped.push(a.id);
+      pending.shift();slotStates[pendingSlots.shift()]='SKIPPED';skipped.push(a.id);
       if(delegatedActor===a.id)delegatedActor=null;
       events.push({type:'SKIP',round,actor:a.id,statuses:blockers.map(e=>e.status)});
-      for(const e of blockers){e.remaining--;if(e.remaining===0)remove(a,e.status,events,'DURATION');}
+      if(a.resolve){
+        for(const e of blockers)remove(a,e.status,events,'RESOLVE');
+        const entry={status:'RESOLVE'};a.statuses.push(entry);events.push({type:'APPLY',actor:a.id,...entry});
+      }else for(const e of blockers){e.remaining--;if(e.remaining===0)remove(a,e.status,events,'DURATION');}
     }
   }
   newRound();advance([]);
   function state(full=false) {
     const next=byId(pending[0]);
     const summaries=actors.map(a=>({
-      id:a.id,name:a.name,side:a.side,player:policy.ids.has(a.id),primary:a.id===player.id,controller:controller(a),hp:a.hp,maxHP:a.maxHP,mp:a.mp,maxMP:a.maxMP,row:a.row,defending:a.defending,statuses:clone(a.statuses),
+      id:a.id,name:a.name,side:a.side,player:policy.ids.has(a.id),primary:a.id===player.id,controller:controller(a),hp:a.hp,maxHP:a.maxHP,mp:a.mp,maxMP:a.maxMP,row:a.row,defending:a.defending,statuses:clone(a.statuses),...(own(a,'roundActions')?{roundActions:a.roundActions}:{}),...(own(a,'resolve')?{resolve:a.resolve}:{}),...(own(a,'rank')?{rank:a.rank}:{}),
       ...(full? {atk:a.atk,matk:a.matk,def:a.def,mdef:a.mdef,spd:a.spd,per:a.per,grd:a.grd,wis:a.wis,healBonus:a.healBonus,guardProficiency:a.guardProficiency,affinities:{...a.affinities},susceptibilities:{...a.susceptibilities},effectiveStats:Object.fromEntries(['atk','matk','def','spd'].map(k=>[k,effective(a,k)])),abilities:clone(a.abilities)}:{})
     }));
     const menu=next?legalMenu(next):{available:[],unavailable:[]};
-    return {sandbox:true,version:VERSION,encounter:c.name,round,opening:c.opening,openingActive:round===1,formation:c.formation,order:[...order],done:[...done],skipped:[...skipped],pending:[...pending],next:next?.id??null,nextController:next?controller(next):null,controlMode:policy.mode,controlledIds:[...policy.ids],delegatedActor,playerId:player.id,playerDown:player.hp===0,controlledAlive:actors.filter(a=>policy.ids.has(a.id)&&a.hp>0).map(a=>a.id),outcome,actions,actors:summaries,
+    return {sandbox:true,version:VERSION,encounter:c.name,round,opening:c.opening,openingActive:round===1,formation:c.formation,order:[...order],done:[...done],skipped:[...skipped],pending:[...pending],...(actors.some(a=>(a.roundActions??1)>1)?{turnSlots:order.map((id,i)=>({id,state:i===pendingSlots[0]?'NEXT':slotStates[i]}))}:{}),next:next?.id??null,nextController:next?controller(next):null,controlMode:policy.mode,controlledIds:[...policy.ids],delegatedActor,playerId:player.id,playerDown:player.hp===0,controlledAlive:actors.filter(a=>policy.ids.has(a.id)&&a.hp>0).map(a=>a.id),outcome,actions,actors:summaries,
       nextAbilities:menu.available,unavailableAbilities:menu.unavailable,
       ledger:summaries.map(a=>a.id+' '+a.name+': '+a.hp+'/'+a.maxHP+' HP | '+a.mp+'/'+a.maxMP+' MP'+(a.hp===0?' | DOWN':a.defending?' | DEFENDING':'')+(c.formation?' | '+a.row:'')+' | '+a.controller+(a.statuses.length?' | '+a.statuses.map(e=>e.status+(e.blocks?'('+e.blocks+')':'')+(e.potency!==undefined?':'+e.potency:'')+(e.remaining!==undefined?' x'+e.remaining:e.expiresRound!==undefined?' until R'+e.expiresRound:'' )).join(', '):'')).join('\n'),
       lastAction:lastAction?clone(lastAction):null};
@@ -262,7 +277,7 @@ export function createBattle(config,control={}) {
         for(const id of targets){
           const t=byId(id),info=[];
           if(ability.kind==='DAMAGE'){const a=passiveAffinity(t,ability);if(a.value!=='NEUTRAL')info.push(a.value);}
-          for(const e of ability.effects??[]){const r=susceptibility(t,e.status);if(warded(t,e.status))info.push(e.status+':WARD');else if(r!=='NORMAL')info.push(e.status+':'+r);}
+          for(const e of ability.effects??[]){const r=susceptibility(t,e.status);if(warded(t,e.status))info.push(e.status+':WARD');else if(DENIAL.includes(e.status)&&status(t,'RESOLVE'))info.push(e.status+':RESOLVE');else if(r!=='NORMAL')info.push(e.status+':'+r);}
           if(info.length)notes[id]=info;
         }
         available.push({...clone(ability),targets,...(Object.keys(notes).length?{targetNotes:notes}:{})});
@@ -280,7 +295,7 @@ export function createBattle(config,control={}) {
     if(expectedRound!==round)return fail('STALE_ROUND','Use the current round.');
     const source=byId(actorId);
     if(!source)return fail('UNKNOWN_ACTOR','Unknown actor.');
-    if(done.includes(actorId))return fail('ALREADY_ACTED','Actor has used its round slot.');
+    if(done.includes(actorId)&&!pending.includes(actorId))return fail('ALREADY_ACTED','Actor has used its round slot.');
     if(source.hp===0)return fail('DEFEATED_ACTOR','Downed combatant cannot act.');
     if(pending[0]!==actorId)return fail('OUT_OF_TURN','Only the next pending actor may act.');
     const problem=validateChoice(source,abilityId,targetId);
@@ -342,10 +357,11 @@ export function createBattle(config,control={}) {
       if(target.hp===0)target.statuses=[];
       result.hpAfter=target.hp;result.defeated=target.hp===0;
     }
-    done.push(pending.shift());
+    remove(source,'RESOLVE',result.events,'ACTION_COMPLETED');
+    done.push(pending.shift());slotStates[pendingSlots.shift()]='DONE';
     if(delegatedActor===actorId)delegatedActor=null;
     result.skipped=pending.filter(id=>byId(id).hp===0);
-    skipped.push(...result.skipped);pending=pending.filter(id=>byId(id).hp>0);
+    skipped.push(...result.skipped);pendingSlots=pendingSlots.filter(i=>{if(byId(order[i]).hp>0)return true;slotStates[i]='SKIPPED';return false});pending=pending.filter(id=>byId(id).hp>0);
     actions++;advance(result.events);lastAction=clone(result);
     return {ok:true,result:clone(result),state:state()};
   }

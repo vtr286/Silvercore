@@ -3,6 +3,7 @@ const text={
  POISON:'Loses the listed HP at round end, before regeneration.',BURN:'Loses the listed HP at round end, before regeneration.',BLEED:'Loses the listed HP at round end, before regeneration.',
  REGEN:'Restores the listed HP at round end, capped at maximum HP.',
  PROTECT:'Incoming physical damage ×0.75.',SHELL:'Incoming magical damage ×0.75.',BLIND:'Outgoing physical damage ×0.75 (×0.875 if resistant).',
+ RESOLVE:'Blocks STUN, FREEZE and SLEEP until this actor completes an action.',
  SLOW:'Effective SPD ×0.75 (×0.875 if resistant); changes next-round order.',HASTE:'Effective SPD ×1.25; changes next-round order.',
  WEAKEN:'Effective ATK ×0.75 (×0.875 if resistant).',ARMOR_BREAK:'Effective DEF ×0.75 (×0.875 if resistant).',
  MIGHT:'Effective ATK ×1.25.',EMPOWER:'Effective MATK ×1.25.',
@@ -27,6 +28,7 @@ export function noteHelp(note){
  if(affinities[note])return note+': '+affinities[note]+'.';
  const [status,modifier]=note.split(':');
  if(modifier==='IMMUNE')return status+': immune; application blocked.';
+ if(modifier==='RESOLVE')return status+': Resolve blocks application until next completed action.';
  if(modifier==='WARD')return status+': ward blocks application.';
  if(modifier==='RESISTANT')return status+': periodic potency is halved; listed stat penalties use ×0.875. Resistant turn denial requires a defined conversion.';
  return note;

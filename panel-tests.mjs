@@ -110,6 +110,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  // Contextual generation preview is local, with no writes until explicit Start.
  const beforeGen=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
  click('New encounter');click('Generate enemy draft');
+ assert.match(root.textContent,/Local balance probe/);
  assert.match(root.textContent,/Generation snapshot/);assert.match(root.textContent,/Seed/);
  assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeGen);
  assert.equal((await state()).state.actors.length,8);
@@ -131,6 +132,17 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.name,'Forest · Normal encounter');
 
 
+ // Multi-slot tool handoff requires current action count and rejects omitted/replayed cursors.
+ ctx.chatId='three';emit('chat');click('SilverCore · New encounter');
+ const changeField=(label,value,type)=>{const f=all().find(n=>n.tagName==='label'&&n.children[0]?.textContent===label);assert.ok(f,label);const node=f.children[1];node.value=value;node.dispatchEvent({type});};
+ changeField('Difficulty','HARD','change');changeField('Enemy count (0 = Auto)','1','input');changeField('Opening','AMBUSHED','change');
+ click('Generate enemy draft');assert.match(root.textContent,/3 slot\(s\)\/round/);click('Start encounter');
+ const multi=await state();assert.equal(multi.state.nextController,'GM');assert.equal(multi.state.actors.find(a=>a.side==='ENEMY').roundActions,3);
+ click('Prepare GM handoff');assert.match(input.value,/actionIndex 0/);push(input.value);input.value='';
+ const a=multi.state.nextAbilities.find(a=>a.kind==='DAMAGE');const req={round:multi.state.round,actor:multi.state.next,ability:a.id,target:a.targets[0]};
+ assert.equal((await call('SilverCoreAct',req)).code,'ACTION_INDEX_REQUIRED');
+ const committed=await call('SilverCoreAct',{...req,actionIndex:0});assert.ok(committed.ok);assert.equal(committed.state.actions,1);
+ assert.equal((await state()).state.turnSlots.filter(s=>s.id===req.actor).length,3);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);
