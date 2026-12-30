@@ -2,6 +2,7 @@
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
+import {setupBattle} from './encounter.js';
 import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
 const sessions=new Map(),loadErrors=new Map();
 let activeKey=null,saveQueue=Promise.resolve();
@@ -223,6 +224,27 @@ function syncGuard(session,before,args){
   // Read State publishes all pending local commits once and requires no action.
   return {...response({...error('SYNC_REQUIRED','Panel changed battle. Read SilverCoreState once before continuing; never replay local actions.'),state:before},modeOf(args,session)),localCommitted:session.pendingLocal,...(session.timelineNote?{timelineNote:session.timelineNote}:{})};
 }
+// User-only encounter creation. No model call or campaign write. One active encounter per chat.
+function panelSetupView(){
+ const key=chatKey(),session=current();
+ return key?{key,revision:session?.save.stamp??null,existing:!!session,busy:busy(),ready:safetyReady,error:loadErrors.get(key)??null}:null;
+}
+function panelStart(req){
+ const key=chatKey(),prior=current();
+ if(!key||key!==req.key||req.revision!==(prior?.save.stamp??null))return error('STALE_PANEL','Chat or combat changed. Reopen encounter setup.');
+ if(loadErrors.has(key))return noSession();
+ if(!safetyReady||busy())return error('GENERATION_BUSY','Wait until generation finishes.');
+ if(prior&&req.confirm!==true)return error('CONFIRMATION_REQUIRED','Confirm replacement of the current encounter and its checkpoints.');
+ const setup={scenario:req.scenario,mode:req.mode,companionIds:req.companionIds??[],report:'COMPACT',...(req.scenario==='CUSTOM'?{config:req.config}:{})};
+ try{
+  const battle=setupBattle(setup);
+  const fresh=newSave(key,setup);
+  // Preserve save lineage so other device copies can detect the newer encounter.
+  const save=prior?reviseSave(prior.save,{setup:fresh.setup,journal:[],checkpoints:fresh.checkpoints,panelOnly:true,pending:[]}):{...fresh,panelOnly:true};
+  const session={key,save,battle,report:'COMPACT',playerBoundaryKey:userMessageKey(),entries:[],pendingLocal:[],syncRequired:true,handoffDraft:null,panelOnly:true,timelineNote:'New SilverCore encounter. Earlier combat narration is not authoritative. Read current state before acting.'};
+  sessions.set(key,session);saveSession(session);redraw();return {ok:true};
+ }catch(e){return error('INVALID_ENCOUNTER',e.message);}
+}
 function panelView(){
   const key=chatKey(),session=current();if(!session)return null;
   return {key,state:session.battle.state(true),entries:session.entries.slice(),busy:busy(),ready:safetyReady,panelOnly:session.panelOnly,syncRequired:session.syncRequired,revision:session.save.stamp,saveStatus:session.saveStatus,checkpoints:session.save.checkpoints.slice(),timelineNote:session.timelineNote};
@@ -313,7 +335,7 @@ function connectPanel(){
     if(t.GENERATION_STOPPED)eventSource.on(t.GENERATION_STOPPED,()=>{generationGate.finished();redraw();});
     if(t.CHAT_CHANGED)eventSource.on(t.CHAT_CHANGED,()=>{activeKey=null;redraw();});
   }
-  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff,checkpoint:panelCheckpoint,restore:panelRestore,retrySave:panelRetry});
+  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff,checkpoint:panelCheckpoint,restore:panelRestore,retrySave:panelRetry,setupView:panelSetupView,start:panelStart});
 }
 function resolve(session,args){
   if(!session)return noSession();

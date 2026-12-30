@@ -104,3 +104,38 @@
 #silvercore-panel-root .sc-save-state{font-size:11px;color:var(--sc-muted);margin:5px 0}
 #silvercore-panel-root .sc-save-controls{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 #silvercore-panel-root .sc-checkpoint{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--sc-line);padding:5px 0;font-size:12px}
+
+/* Local encounter builder */
+#silvercore-panel-root .sc-editor{display:flex;flex-direction:column;gap:12px}
+#silvercore-panel-root .sc-editor-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#silvercore-panel-root .sc-editor-toolbar strong{flex:1}
+#silvercore-panel-root .sc-edit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:7px}
+#silvercore-panel-root .sc-edit-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--sc-muted);margin:4px 0}
+#silvercore-panel-root .sc-edit-field input,#silvercore-panel-root .sc-edit-field select,#silvercore-panel-root .sc-edit-json{width:100%;box-sizing:border-box;padding:8px;color:var(--sc-text);background:#101923;border:1px solid var(--sc-line);border-radius:6px;font:inherit;min-width:0}
+#silvercore-panel-root .sc-edit-json{font-family:monospace;font-size:12px;resize:vertical;min-height:60px}
+#silvercore-panel-root [aria-invalid=true]{border-color:#e88484!important}
+#silvercore-panel-root .sc-edit-check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sc-text)}
+#silvercore-panel-root .sc-editor-group{border-top:1px solid var(--sc-line);padding-top:10px}
+#silvercore-panel-root .sc-editor-actor,#silvercore-panel-root .sc-editor-ability{background:var(--sc-card);border:1px solid var(--sc-line);border-radius:7px;padding:8px;margin:6px 0}
+#silvercore-panel-root .sc-editor-ability{background:#121c27}
+#silvercore-panel-root .sc-editor button{min-height:32px}
+
+/* Party ability inspection is read-only and independent of the action menu. */
+#silvercore-panel-root button.sc-inspect-button{width:100%;margin-top:7px;min-height:27px;padding:4px 7px;font-size:11px;color:var(--sc-accent);background:transparent}
+#silvercore-panel-root button.sc-inspect-chip{min-height:24px;padding:4px 6px;font-size:11px;cursor:pointer}
+#silvercore-panel-root .sc-inspector{position:fixed;z-index:25;right:12px;top:50%;transform:translateY(-50%);width:420px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;background:var(--sc-bg);border:1px solid #7998b9;box-shadow:0 12px 32px #000b;padding:12px;border-radius:10px;box-sizing:border-box}
+#silvercore-panel-root .sc-inspect-head{position:sticky;top:-12px;background:var(--sc-bg);display:flex;align-items:center;justify-content:space-between;gap:8px;z-index:1;padding:8px 0}
+#silvercore-panel-root .sc-inspect-head strong{display:block;color:var(--sc-text);overflow-wrap:anywhere}
+#silvercore-panel-root .sc-inspect-head small{display:block;color:var(--sc-muted);font-size:11px;margin-top:3px}
+#silvercore-panel-root .sc-inspect-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:5px 0 8px}
+#silvercore-panel-root .sc-inspect-tabs button{font-size:11px;min-height:28px;padding:4px 7px}
+#silvercore-panel-root .sc-inspect-skill{border:1px solid var(--sc-line);border-radius:7px;margin:6px 0;background:var(--sc-card);padding:8px}
+#silvercore-panel-root .sc-inspect-summary{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:1px 0;font-size:13px}
+#silvercore-panel-root .sc-inspect-summary::before{content:'▸';color:var(--sc-accent)}
+#silvercore-panel-root .sc-inspect-skill[open] .sc-inspect-summary::before{content:'▾'}
+#silvercore-panel-root .sc-inspect-summary span{flex:1;overflow-wrap:anywhere}
+#silvercore-panel-root .sc-inspect-summary small{color:var(--sc-muted);white-space:nowrap;font-size:11px}
+#silvercore-panel-root .sc-inspect-meta{font-size:11px;color:var(--sc-muted);padding:6px 0}
+#silvercore-panel-root .sc-inspect-blocked{color:#f0a3a6}
+
+#silvercore-panel-root .sc-inspect-summary .sc-inspect-blocked{display:block;color:#f0a3a6;white-space:normal;margin-top:3px}

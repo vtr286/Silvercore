@@ -61,3 +61,17 @@ export function actorHelp(a){
  for(const [k,v] of Object.entries(a.susceptibilities??{}))lines.push(noteHelp(k+':'+v));
  return lines.join('\n');
 }
+
+// A read-only catalog derived from the full local actor snapshot. It is not a legal action menu.
+export function inspectAbilities(actor,formation){
+ const known=[...(actor.abilities??[]),{id:'defend',name:'Defend',mpCost:0},...(formation?[{id:'reposition',name:'Change row',mpCost:0}]:[])];
+ const silenced=actor.statuses?.some(e=>e.status==='SILENCE');
+ return known.map(b=>{
+  const spell=b.spell??(b.kind==='HEAL'||b.category==='MAGICAL');
+  const reasons=[];
+  if(actor.hp===0)reasons.push('Down');
+  if(b.mpCost>actor.mp)reasons.push('Insufficient MP');
+  if(silenced&&spell)reasons.push('Silenced');
+  return {id:b.id,name:b.name,mpCost:b.mpCost,category:b.kind==='DAMAGE'?b.category:b.kind==='HEAL'?'Healing':b.kind==='STATUS'?'Status':'Basic action',description:abilityHelp(b),reasons};
+ });
+}

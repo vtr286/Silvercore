@@ -1,6 +1,7 @@
 // Standalone sandbox journal. Replay validates every saved turn against the engine.
 import {createBattle,CONTROL_MODES} from './engine.js';
-import {getScenario,SCENARIO_IDS} from './scenarios.js';
+import {SCENARIO_IDS} from './scenarios.js';
+import {setupBattle} from './encounter.js';
 export const META_KEY='silvercore_sandbox_v1';
 export const MAX_JOURNAL=1000,MAX_CHECKPOINTS=12;
 export const storageKey=key=>'silvercore.sandbox.v1:'+encodeURIComponent(key);
@@ -25,7 +26,7 @@ export function validateSave(r,key){
  requireThat(r&&r.schema===1&&r.rules==='sandbox-0.2'&&r.key===key,'Unsupported save or different chat.');
  requireThat(typeof r.id==='string'&&typeof r.stamp==='string'&&Number.isSafeInteger(r.revision)&&r.revision>=0,'Invalid save revision.');
  requireThat(Array.isArray(r.ancestors)&&r.ancestors.length<=128&&r.ancestors.every(x=>typeof x==='string'),'Invalid save history.');
- requireThat(r.setup&&SCENARIO_IDS.includes(r.setup.scenario)&&CONTROL_MODES.includes(r.setup.mode)&&['COMPACT','DETAILED','DEBUG'].includes(r.setup.report),'Invalid scenario or control mode.');
+ requireThat(r.setup&&[...SCENARIO_IDS,'CUSTOM'].includes(r.setup.scenario)&&CONTROL_MODES.includes(r.setup.mode)&&['COMPACT','DETAILED','DEBUG'].includes(r.setup.report),'Invalid scenario or control mode.');
  requireThat(Array.isArray(r.journal)&&r.journal.length<=MAX_JOURNAL&&Array.isArray(r.checkpoints)&&r.checkpoints.length<=MAX_CHECKPOINTS&&r.checkpoints.length>0&&typeof r.panelOnly==='boolean','Invalid journal or checkpoints.');
  requireThat(new Set(r.checkpoints.map(c=>c.id)).size===r.checkpoints.length&&r.checkpoints.every(c=>typeof c.id==='string'&&Number.isInteger(c.index)&&c.index>=0&&c.index<=r.journal.length&&typeof c.label==='string'&&c.label.length<=80&&typeof c.panelOnly==='boolean'),'Invalid checkpoint.');
  requireThat(Array.isArray(r.pending)&&r.pending.length<=30&&new Set(r.pending).size===r.pending.length&&r.pending.every(i=>Number.isInteger(i)&&i>=0&&i<r.journal.length&&r.journal[i]?.source==='PANEL'),'Invalid pending local actions.');
@@ -33,7 +34,7 @@ export function validateSave(r,key){
 }
 export function replaySave(r,key){
  validateSave(r,key);
- const battle=createBattle(getScenario(r.setup.scenario),{mode:r.setup.mode,companionIds:r.setup.companionIds});
+ const battle=setupBattle(r.setup);
  const entries=[];
  for(const [index,op] of r.journal.entries()){
   requireThat(op&&['ACTION','DELEGATE'].includes(op.kind)&&['PANEL','CHAT'].includes(op.source)&&Number.isInteger(op.round)&&typeof op.actor==='string','Invalid journal entry '+index);

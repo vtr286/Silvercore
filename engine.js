@@ -1,5 +1,5 @@
-// SilverCore 0.3.1: deterministic JRPG combat, sandbox only. No I/O.
-export const VERSION = '0.3.1';
+// SilverCore 0.4.1: deterministic JRPG combat, sandbox only. No I/O.
+export const VERSION = '0.4.1';
 const OPENINGS = ['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const AFFINITIES = { VERY_WEAK:150, WEAK:125, NEUTRAL:100, RESIST:75, VERY_RESIST:50, IMMUNE:0, ABSORB:100 };
 const FORMS = ['SLASH','PIERCE','BLUNT'];
@@ -80,7 +80,7 @@ function validateConfig(config) {
   keys(config,['name','opening','formation','actors'],'encounter');
   assert(label(config.name)&&OPENINGS.includes(config.opening)&&typeof config.formation==='boolean','Invalid encounter metadata');
   assert(config.formation||!['FLANKING','ENCIRCLED'].includes(config.opening),'Row-based opening requires formation');
-  assert(Array.isArray(config.actors)&&config.actors.length>=2&&config.actors.length<=6,'Use 2–6 actors');
+  assert(Array.isArray(config.actors)&&config.actors.length>=2&&config.actors.length<=12,'Use 2–12 actors');
   const ids=new Set();
   for(const a of config.actors) {
     keys(a,['id','name','side','player','row','hp','maxHP','mp','maxMP','atk','matk','def','mdef','spd','per','grd','guardProficiency','wis','healBonus','affinities','abilities','defending','susceptibilities'],'actor');
@@ -101,7 +101,7 @@ function validateConfig(config) {
   }
   for(const side of ['ALLY','ENEMY']) {
     const list=config.actors.filter(a=>a.side===side);
-    assert(list.length>=1&&list.length<=3&&list.some(a=>a.hp>0),'Each side requires 1–3 actors and a living actor');
+    assert(list.length>=1&&list.length<=6&&list.some(a=>a.hp>0),'Each side requires 1–6 actors and a living actor');
   }
   assert(config.actors.filter(a=>a.player).length===1,'Exactly one primary player character must be designated in the fixture');
 }

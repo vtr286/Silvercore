@@ -1,4 +1,5 @@
-import {abilityHelp,statusHelp,noteHelp,actorHelp} from './help.js';
+import {createEditor} from './editor.js';
+import {abilityHelp,statusHelp,noteHelp,actorHelp,inspectAbilities} from './help.js';
 // SilverCore native sandbox panel. DOM only; no network, chat writes, or game math.
 const el=(tag,cls='',text='')=>{
   const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;
@@ -19,7 +20,7 @@ function meter(label,value,max,kind){
   bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(max||1));bar.setAttribute('aria-valuenow',String(value));
   const fill=el('div','sc-fill '+kind);fill.style.width=(max?Math.min(100,Math.max(0,value/max*100)):0)+'%';bar.append(fill);outer.append(bar);return outer;
 }
-function actorCard(a,s,info){
+function actorCard(a,s,info,inspect){
   const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':''));
   const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
   const meta=el('div','sc-unit-meta');meta.append(el('span','',s.formation?a.row:'') ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);
@@ -32,6 +33,9 @@ function actorCard(a,s,info){
     for(const e of a.statuses??[])effects.append(info(statusLabel(e),statusHelp(e),'sc-status '+(['REGEN','BARRIER','WARD','PROTECT','SHELL','MIGHT','EMPOWER','HASTE'].includes(e.status)?'sc-good':'sc-bad')));
   }
   if(effects.childElementCount)card.append(effects);
+  if(a.side==='ALLY'){
+    const check=button('Abilities','sc-inspect-button',()=>inspect(a.id));check.setAttribute('aria-label','Inspect '+a.name+' abilities');check.title='View known abilities without taking a turn';card.append(check);
+  }
   return card;
 }
 function logText(entry,s){
@@ -128,37 +132,83 @@ export function installPanel(bridge){
   if(typeof document==='undefined'||!document.body)return null;
   if(document.getElementById('silvercore-panel-root'))return null;
   const root=el('div');root.id='silvercore-panel-root';root.hidden=true;
-  const launcher=button('SilverCore','sc-launch',()=>{open=true;render(true);});launcher.setAttribute('aria-expanded','false');
+  const launcher=button('SilverCore','sc-launch',()=>{if(!bridge.view()){edit(bridge.setupView?.());return;}open=true;render(true);});launcher.setAttribute('aria-expanded','false');
   const panel=el('section','sc-panel');panel.setAttribute('aria-label','SilverCore combat');panel.hidden=true;
   root.append(launcher,panel);document.body.append(root);
   const layout=attachLayout(root,panel);
+  let editing=null;
   let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true,saveOpen=false;
   const help=el('section','sc-help-popup');help.hidden=true;help.setAttribute('role','dialog');help.setAttribute('aria-label','SilverCore information');root.append(help);
+  const inspector=el('section','sc-inspector');inspector.hidden=true;inspector.setAttribute('role','dialog');inspector.setAttribute('aria-label','Party ability inspection');root.append(inspector);
+  let inspected=null,inspectionKey=null,expandedAbilities=new Set();
+  function closeInspector(){inspector.hidden=true;inspector.replaceChildren();inspected=null;inspectionKey=null;expandedAbilities.clear();}
   function closeHelp(){help.hidden=true;}
+  function showInspector(id){
+    const view=bridge.view();if(!view||!view.state.actors.some(a=>a.id===id&&a.side==='ALLY'))return;
+    if(inspected!==id||inspectionKey!==view.key)expandedAbilities.clear();
+    inspected=id;inspectionKey=view.key;closeHelp();updateInspector(view,true);
+  }
+  function updateInspector(view,focus=false){
+    if(!inspected)return;
+    const a=view?.state.actors.find(x=>x.id===inspected&&x.side==='ALLY');
+    if(!a||inspectionKey!==view.key){closeInspector();return;}
+    const scroll=focus?0:inspector.scrollTop;
+    inspector.replaceChildren();
+    const head=el('div','sc-inspect-head'),label=el('div');
+    label.append(el('strong','',a.name+' · Abilities'),el('small','',a.mp+'/'+a.maxMP+' MP · '+(a.hp===0?'Down':a.controller==='PLAYER'?'Player-controlled':'GM-controlled')));
+    const close=button('Close abilities','sc-quiet',closeInspector);head.append(label,close);inspector.append(head);
+    const tabs=el('div','sc-inspect-tabs');
+    for(const ally of view.state.actors.filter(x=>x.side==='ALLY')){
+      const tab=button(ally.name,'sc-quiet'+(ally.id===a.id?' sc-selected':''),()=>showInspector(ally.id));tab.setAttribute('aria-pressed',String(ally.id===a.id));tabs.append(tab);
+    }
+    inspector.append(tabs,el('p','sc-hint','Read only · MP and Silence shown now; legal targets are checked on that character’s turn.'));
+    for(const skill of inspectAbilities(a,view.state.formation)){
+      const detail=el('details','sc-inspect-skill');detail.open=expandedAbilities.has(skill.id);detail.addEventListener('toggle',()=>detail.open?expandedAbilities.add(skill.id):expandedAbilities.delete(skill.id));
+      const summary=el('summary','sc-inspect-summary');summary.title=skill.description;
+      const name=el('span','',skill.name),cost=el('small','',skill.mpCost?skill.mpCost+' MP':'Free');if(skill.reasons.length)name.append(el('small','sc-inspect-blocked',skill.reasons.join(' · ')));summary.append(name,cost);detail.append(summary);
+      const meta=el('div','sc-inspect-meta',skill.category);detail.append(meta,el('div','sc-help-body',skill.description));inspector.append(detail);
+    }
+    inspector.hidden=false;inspector.scrollTop=scroll;if(focus)close.focus();
+  }
   function info(title,body,cls='sc-info'){
     const b=button(cls==='sc-info'?'ⓘ':title,cls,()=>{
-      help.replaceChildren();const head=el('div','sc-help-head');head.append(el('strong','',title),button('Close','sc-quiet',closeHelp));help.append(head,el('div','sc-help-body',body));help.hidden=false;
+      closeInspector();help.replaceChildren();const head=el('div','sc-help-head');head.append(el('strong','',title),button('Close','sc-quiet',closeHelp));help.append(head,el('div','sc-help-body',body));help.hidden=false;
       const r=b.getBoundingClientRect?.(),h=globalThis.window?.innerHeight??700,w=globalThis.window?.innerWidth??400;
       help.style.left=Math.max(7,Math.min(r?.left??15,w-Math.min(340,w-14)-7))+'px';
       help.style.top=Math.max(7,Math.min(r?.bottom??15,h-Math.min(300,h-14)-7))+'px';
     });b.title=body;b.setAttribute('aria-label','Details: '+title);return b;
   }
+  function edit(origin){
+    if(!origin||origin.busy||!origin.ready||origin.error)return;
+    editing=origin;open=true;closeHelp();closeInspector();root.hidden=false;launcher.hidden=true;panel.hidden=false;layout.show(true);
+    panel.replaceChildren();
+    const h=el('header','sc-header'),heading=el('div','sc-drag-heading','New encounter');heading.tabIndex=0;
+    h.append(heading,button('Cancel','sc-quiet',()=>{editing=null;lastStamp='';render(true)}));layout.header(h,heading);panel.append(h);
+    const body=el('div','sc-editor');panel.append(body);
+    createEditor(body,origin,{start:bridge.start,done:()=>{editing=null;lastStamp='';open=true;render(true)}});
+    panel.scrollTop=0;
+  }
   function refresh(){render(false);}
   function render(force=false){
-    const view=bridge.view();
-    if(!view){closeHelp();layout.show(false);root.hidden=true;open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;return;}
+    const view=bridge.view(), origin=bridge.setupView?.();
+    if(editing){if(origin&&origin.key===editing.key&&origin.revision===editing.revision)return;editing=null;lastStamp='';}
+    if(!view){
+      closeHelp();closeInspector();layout.show(false);root.hidden=!origin;panel.hidden=true;launcher.hidden=!origin;launcher.textContent='SilverCore · New encounter';open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;
+      launcher.disabled=!!(origin?.error||origin?.busy||!origin?.ready);launcher.title=origin?.error??'Create a standalone encounter';return;
+    }
     const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote}=view;
     const cursor={key,revision,round:s.round,actions:s.actions,next:s.next,controller:s.nextController};
-    if(lastKey!==key){lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
+    if(lastKey!==key){closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
     const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus]);
     if(!force&&stamp===lastStamp)return;
     const token=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,revision]);
     if(token!==choicesToken){choicesToken=token;selected=null;target=null;notice='';}
     lastStamp=stamp;
     root.hidden=false;
+    launcher.disabled=false;launcher.title='Open SilverCore';
     launcher.textContent=s.outcome?'SilverCore · '+s.outcome:'SilverCore · R'+s.round+' · '+nameOf(s,s.next);
     launcher.hidden=open;launcher.setAttribute('aria-expanded',String(open));panel.hidden=!open;layout.show(open);
-    if(!open){closeHelp();return;}
+    if(!open){closeHelp();closeInspector();return;}
     closeHelp();
     const scroll=panel.scrollTop;panel.replaceChildren();
     const header=el('header','sc-header');
@@ -166,14 +216,18 @@ export function installPanel(bridge){
     const close=button('Minimize','sc-quiet',()=>{open=false;render(true);});close.setAttribute('aria-label','Minimize combat panel');
     const controls=el('div','sc-window-controls');
     const reset=button('Reset','sc-quiet',()=>layout.reset());reset.title='Reset panel size and position';reset.setAttribute('aria-label','Reset panel size and position');
-    controls.append(reset,close);header.append(heading,controls);layout.header(header,heading);panel.append(header);
+    const newButton=button('New encounter','sc-quiet',()=>edit(bridge.setupView?.()));newButton.disabled=busy||!ready||!origin;controls.append(newButton,reset,close);header.append(heading,controls);layout.header(header,heading);panel.append(header);
     const top=el('div','sc-turn');
     const turnText=el('div');turnText.append(el('div','sc-overline','ROUND '+s.round+' · '+s.actions+' ACTIONS'),el('h3','',s.outcome??nameOf(s,s.next)));
     top.append(turnText,el('span','sc-pill '+(s.nextController==='PLAYER'?'sc-you':''),s.outcome?'ENDED':s.nextController==='PLAYER'?'YOUR TURN':'GM TURN'));panel.append(top);
     const order=el('div','sc-order');order.setAttribute('aria-label','Turn order');
     for(const id of s.order){
-      const step=el('span','sc-order-chip'+(s.next===id?' sc-now':'')+(s.done.includes(id)||s.skipped.includes(id)?' sc-spent':''),
-        (s.skipped.includes(id)?'↷ ':s.done.includes(id)?'✓ ':'')+nameOf(s,id));order.append(step);
+      const cls='sc-order-chip'+(s.next===id?' sc-now':'')+(s.done.includes(id)||s.skipped.includes(id)?' sc-spent':'');
+      const name=(s.skipped.includes(id)?'↷ ':s.done.includes(id)?'✓ ':'')+nameOf(s,id);
+      const ally=s.actors.find(a=>a.id===id&&a.side==='ALLY');
+      const step=ally?button(name,cls+' sc-inspect-chip',()=>showInspector(id)):el('span',cls,name);
+      if(ally){step.title='Inspect '+ally.name+' abilities';step.setAttribute('aria-label','Inspect '+ally.name+' abilities from turn order');}
+      order.append(step);
     }
     panel.append(order);
     const settings=el('div','sc-settings');
@@ -235,7 +289,7 @@ export function installPanel(bridge){
     const teams=el('div','sc-teams');
     for(const side of ['ALLY','ENEMY']){
       const team=el('section','sc-team');team.append(el('h3','sc-team-title',side==='ALLY'?'Party':'Enemies'));
-      for(const a of s.actors.filter(a=>a.side===side))team.append(actorCard(a,s,info));
+      for(const a of s.actors.filter(a=>a.side===side))team.append(actorCard(a,s,info,showInspector));
       teams.append(team);
     }
     roster.append(teams);panel.append(roster);
@@ -261,9 +315,10 @@ export function installPanel(bridge){
     }
     saves.append(el('p','sc-hint','Only sandbox combat is restored, not chat history. Use one device at a time; confirm server saves by reopening the chat before switching devices.'));panel.append(saves);
     panel.scrollTop=Math.min(scroll,panel.scrollHeight);
+    updateInspector(view);
   }
   const onRefresh=()=>{try{refresh();}catch(e){console.warn('[SilverCore] Panel refresh failed',e);root.hidden=true;}};
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!help.hidden){closeHelp();return;}if(e.key==='Escape'&&open){open=false;render(true);}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!inspector.hidden){closeInspector();return;}if(e.key==='Escape'&&!help.hidden){closeHelp();return;}if(e.key==='Escape'&&editing){editing=null;lastStamp='';render(true);return;}if(e.key==='Escape'&&open){open=false;render(true);}});
   const timer=setInterval(onRefresh,750);
   onRefresh();
   return {refresh:onRefresh,destroy(){clearInterval(timer);layout.destroy();root.remove();}};

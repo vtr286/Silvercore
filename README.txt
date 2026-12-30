@@ -1,19 +1,79 @@
-SILVERCORE 0.3.1 — JRPG SANDBOX
+SILVERCORE 0.4.1 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
-1. Download this ZIP, extract it, and upload all twelve files inside
+1. Download this ZIP, extract it, and upload all fifteen files inside
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.3.1").
+2. Commit changes (e.g. "SilverCore v0.4.1").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.3.1. Open a NEW disposable test chat with function
-   calling enabled. Do not resume a prior in-memory sandbox encounter.
+4. Verify version 0.4.1. Open a disposable test chat with function
+   calling enabled. Prior 0.3.1 fixed-scenario saves can still replay;
+   test new custom encounters in a fresh chat first.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
+
+NEW IN 0.4.1: READ-ONLY PARTY ABILITY INSPECTION
+At any time during combat (including GM turns), click Abilities
+on any allied battlefield card or click an allied turn-order name.
+Switch between allies in the inspection window and expand a skill
+to read its original explanation. Hover its name for quick help.
+All known skills appear, including custom abilities, even if there
+is not enough MP or the character is silenced/down. Basic Defend
+and Change row (formation encounters only) are also listed.
+The labels reflect current MP, Silence and down status; actual
+legal targets remain exclusive to that actor's normal action menu.
+Inspection does not select, execute, delegate, advance, save or
+call the AI. Enemy ability catalogs are not exposed by this feature.
+Close the inspection window or press Escape to return to combat.
+Existing 0.4.0 saves and custom encounters remain compatible.
+No combat formula changes.
+
+NEW IN 0.4.0: CUSTOM ENCOUNTER BUILDER
+Open a saved chat and click the SilverCore · New encounter launcher,
+or New encounter in the combat panel header. No chat command or model
+call is needed to create an encounter. The builder starts with an
+editable STATUS example (not inferred campaign stats). Load SMOKE,
+PARTY or STATUS to use a different editable template.
+- Choose name, opening, formation and control mode.
+- Add/remove allies and enemies: one to six per side (12 total).
+- Expand a character to edit ID, name, row, HP/MP, stats, affinities,
+  susceptibilities, abilities and primary player selection.
+- Add DAMAGE, HEAL or STATUS abilities; each can be named and tuned.
+  Effects, affinities and susceptibilities use advanced JSON fields.
+- HYBRID: check the allied companions to control; enemies stay GM.
+- Validate draft before Start encounter. Invalid data does not commit.
+- Import/export encounter definitions as JSON via the bottom section.
+  Copy exported JSON to a file if you want to keep it. It is the
+  initial definition, not an export of current HP or a battle save.
+- Drafts are temporary; only Start encounter persists them.
+- Starting a new encounter in a chat with one already running requires
+  confirmation and replaces that encounter and all its checkpoints.
+  Chat messages remain. Use a separate chat to retain an earlier fight.
+- New encounters default to panel-only actions; you can toggle this
+  after starting. Prepare GM handoff whenever the GM controls a turn.
+- Custom definitions are included in the saved journal and restored
+  exactly; do not downgrade to older versions with custom saves.
+
+EXAMPLE STATUS/ABILITY EFFECT JSON
+Affinities: {"FIRE":"WEAK","SLASH":"RESIST"}
+Susceptibilities: {"STUN":"IMMUNE","BURN":"RESISTANT"}
+Effects on a damaging ability:
+  [{"status":"BURN","duration":2,"condition":"ON_DAMAGE","stat":"MATK","coefficient":0.3}]
+Effects on a status ability:
+  [{"status":"BARRIER","duration":2,"condition":"ON_USE","flat":18}]
+  [{"status":"SILENCE","duration":1,"condition":"ON_USE"}]
+  [{"status":"WARD","duration":2,"condition":"ON_USE","blocks":"POISON"}]
+Use uppercase enum values, unique actor IDs (1–32 ASCII letters,
+numbers, underscore or hyphen, no FRONT/BACK), unique skill IDs
+per actor, explicit stats and single-target abilities. Any side
+must have at least one living actor and exactly one ally must
+be designated primary. Maximum 30 abilities per actor, 5 effects
+per ability, 20 hits per damaging skill, 180 KB definition.
+The editor creates no external RPG character sheets or rewards.
 
 NEW IN 0.3.1: COMBAT SAVES, CHECKPOINTS AND HELP
 SilverCore is a standalone JRPG sandbox. Saves are scoped to the
@@ -212,15 +272,16 @@ To verify exact traces: call SilverCoreState(report="DEBUG"), stop.
 
 IMPORTANT
 No changes to other extensions, character files or API keys.
-Only fixed sandbox fixtures (3v3 max). No real encounter import,
-loot, equipment triggers, class/progression, recovery, revival,
-AOE or mixed components yet.
+Fixed scenarios and editable custom encounters (6v6 max). No
+external RPG imports, loot, equipment triggers, class/progression,
+recovery, revival, AOE or mixed components yet.
 Local combat and tooltips do not make AI requests; server saves
 use SillyTavern itself. Tool enforcement cannot guarantee AI
 calls or truthful narration. Verify actual results.
-47 automated Node tests pass:
-  node --test tests.mjs panel-tests.mjs persistence-tests.mjs
-Including mock host/DOM checkpoint restoration and reload
-using server metadata. Live SillyTavern server durability,
-cross-device recovery and visual tooltip behavior still need
-testing on the actual installation.
+55 automated Node tests pass:
+  node --test tests.mjs panel-tests.mjs persistence-tests.mjs encounter-tests.mjs
+Including mock host/DOM checkpoint restoration, new encounter creation,
+replacement, custom roster reload and a full 6v6 battle. The new builder
+and new inspection window need live visual testing on the actual
+SillyTavern installation.
+Cross-device server durability is not independently verified.

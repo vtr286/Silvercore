@@ -35,6 +35,17 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  const click=txt=>{const b=find('button',txt);assert.ok(b,'missing button '+txt);b.click();return b};
  push('START');assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'STATUS',controlMode:'FULL_PARTY'})).ok,true);
  assert.equal(root.hidden,false);assert.ok(root.textContent.includes('GM TURN'));
+ // Inspect an allied member on an enemy turn, switch tabs, and never commit an action.
+ const inspect=()=>all().find(n=>n.className==='sc-inspector');
+ const mageCard=all().find(n=>n.attrs['aria-label']==='Inspect Mage abilities');assert.ok(mageCard);
+ const beforeInspect=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
+ mageCard.click();assert.equal(inspect().hidden,false);assert.match(inspect().textContent,/Mage · Abilities/);assert.match(inspect().textContent,/Frost Lance/);
+ assert.equal(descendants(inspect()).some(n=>n.tagName==='button'&&n.textContent.includes('Execute')),false);
+ descendants(inspect()).find(n=>n.tagName==='button'&&n.textContent==='Healer').click();assert.match(inspect().textContent,/Mending Light/);
+ assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeInspect);
+ assert.equal(input.value,'');click('Close abilities');assert.equal(inspect().hidden,true);
+ assert.equal((await state()).state.actions,0);
+
  // Mock rendered rect changes as styles are applied; test real pointer handlers.
  const panel=all().find(n=>n.className==='sc-panel');
  panel.getBoundingClientRect=()=>({left:parseFloat(root.style.left)||508,top:parseFloat(root.style.top)||180,width:parseFloat(panel.style.width)||480,height:parseFloat(panel.style.height)||550});
@@ -58,8 +69,10 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  click('Reset');assert.equal(storage.has("silvercore.panel.layout.v1"),false);assert.equal(root.style.left,'');assert.equal(panel.style.height,'');
  assert.equal((await state()).state.actions,0);
  stop.hidden=false;send.hidden=true;emit('start');assert.ok(root.textContent.includes('GM response in progress.'));
+ all().find(n=>n.attrs['aria-label']==='Inspect Mage abilities from turn order').click();assert.equal(inspect().hidden,false);
+
  push('Continue until V');assert.equal((await act(1,'E2','venom_bite','V')).ok,true);assert.equal((await act(1,'E3','shadow_bolt','V')).ok,true);
- assert.ok(!find('button','Shield Bash 4 MP'));
+ assert.ok(!find('button','Shield Bash 4 MP'));assert.equal(inspect().hidden,false);assert.match(inspect().textContent,/Frost Lance/);click('Close abilities');
  // Replicate live bug: no GENERATION_ENDED event after the two tool calls.
  time+=5000;poll();assert.ok(!find('button','Shield Bash 4 MP'));
  stop.hidden=true;send.hidden=false;poll();assert.ok(!find('button','Shield Bash 4 MP'));
@@ -69,7 +82,9 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  stop.hidden=true;send.hidden=false;emit('end');assert.ok(find('button','Shield Bash 4 MP'));
  const cb=all().find(n=>n.type==='checkbox');cb.checked=true;cb.dispatchEvent({type:'change'});
  push('I attack Scout');assert.equal((await act(1,'V','attack','E2')).code,'PANEL_ONLY');
- click('Shield Bash 4 MP');click('Scout');const old=click('Execute Shield Bash');old.click();
+ click('Shield Bash 4 MP');click('Scout');
+ all().find(n=>n.attrs['aria-label']==='Inspect Healer abilities').click();assert.match(inspect().textContent,/Barrier/);click('Close abilities');assert.ok(find('button','Execute Shield Bash'));
+ const old=click('Execute Shield Bash');old.click();
  let x=await state();assert.equal(x.state.actions,3);assert.equal(x.state.next,'A1');assert.equal(x.state.actors.find(a=>a.id==='E2').hp,50);assert.equal(x.localCommitted.length,1);assert.equal(x.localCommitted[0].source,'PANEL');
  click('Firebolt 4 MP');click('Scout WEAK');click('Execute Firebolt');
  assert.equal((await act(1,'E1','attack','V')).code,'SYNC_REQUIRED');
@@ -88,12 +103,25 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  all().filter(n=>n.tagName==='button'&&n.textContent==='Restore').at(-1).click();
  const restored=await state();assert.equal(restored.state.actions,6);assert.equal(restored.state.next,'E3');assert.equal(restored.state.actors.find(a=>a.id==='V').hp,48);assert.match(restored.timelineNote,/Checkpoint restored/);
  assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.panelOnly,true);
- ctx.chatId='two';emit('chat');assert.equal(root.hidden,true);
+ ctx.chatId='two';emit('chat');assert.equal(root.hidden,false);assert.equal(find('button','SilverCore · New encounter').hidden,false);
+ click('SilverCore · New encounter');click('Add ally');click('Add enemy');click('Validate draft');assert.match(root.textContent,/Valid · 8 actors/);
+ click('Start encounter');let custom=await state();assert.equal(custom.state.actors.length,8);assert.equal(custom.state.actions,0);assert.equal(custom.state.controlMode,'FULL_PARTY');
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.scenario,'CUSTOM');assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.actors.length,8);
+ // Explicit cancellation does not replace state.
+ click('New encounter');click('Cancel');assert.equal((await state()).state.actors.length,8);
+ // Explicit replacement starts fresh, same save lineage.
+ let previous=ctx.chatMetadata.silvercore_sandbox_v1;
+ click('New encounter');click('Load SMOKE');click('Start encounter');
+ custom=await state();assert.equal(custom.state.actors.length,4);assert.equal(custom.state.actions,0);
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.id,previous.id);assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.checkpoints.length,1);
+
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);
  await import('./index.js?reload=1');emit('ready');
  const reloaded=await state();assert.equal(reloaded.state.actions,6);assert.equal(reloaded.state.next,'E3');assert.equal(reloaded.state.actors.find(a=>a.id==='V').hp,48);assert.match(reloaded.timelineNote,/Restored saved SilverCore/);
+ ctx.chatId='two';emit('chat');const customReload=await state();assert.equal(customReload.state.actors.length,4);assert.equal(customReload.state.actions,0);assert.equal(customReload.state.encounter,'2v2 damage smoke test');
+
  }finally{globalThis.setInterval=originalInterval;Date.now=originalNow;delete globalThis.window;delete globalThis.getComputedStyle;}
 });
 
