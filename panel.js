@@ -23,7 +23,7 @@ function meter(label,value,max,kind){
 function actorCard(a,s,info,inspect){
   const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':''));
   const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
-  const meta=el('div','sc-unit-meta');meta.append(el('span','',(s.formation?a.row:'')+(a.rank&&a.rank!=='NORMAL'?' · '+a.rank:'')+((a.roundActions??1)>1?' · '+a.roundActions+' slots/R':'')) ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);
+  const meta=el('div','sc-unit-meta');meta.append(el('span','',(s.formation?a.row:'')+(a.rank&&a.rank!=='NORMAL'?' · '+a.rank:'')+((a.roundActions??1)>1?' · '+a.roundActions+' slots/R':'')) ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);if(a.identity)card.append(el('div','sc-hint',a.identity.species+' · '+a.identity.family+' · '+a.identity.role+' · Lv '+a.identity.level));
   card.append(meter('HP',a.hp,a.maxHP,a.hp/a.maxHP<=.25?'sc-low':'sc-hp'));
   if(a.maxMP>0)card.append(meter('MP',a.mp,a.maxMP,'sc-mp'));
   const effects=el('div','sc-statuses');
@@ -43,7 +43,7 @@ function logText(entry,s){
   if(entry.kind==='DELEGATE')return 'R'+entry.round+' · '+nameOf(s,entry.actor)+' delegated to GM';
   const t=r.target===r.actor?'':r.rowAfter?' → '+r.rowAfter:' → '+nameOf(s,r.target);
   const impact=r.healing!==undefined?' · +'+r.effectiveHealing+' HP':r.damage!==undefined?' · '+r.damage+' dmg'+(r.effectiveDamage!==r.damage?' ('+r.effectiveDamage+' HP lost)':''):'';
-  return 'R'+r.round+' · '+nameOf(s,r.actor)+' · '+entry.abilityName+t+impact+(r.mpAfter!==undefined?' · '+r.mpAfter+' MP':'');
+  return 'R'+r.round+' · '+nameOf(s,r.actor)+' · '+entry.abilityName+t+impact+(r.mpAfter!==undefined?' · '+r.mpAfter+' MP':'')+(r.cooldownReadyRound?' · Ready R'+r.cooldownReadyRound:'');
 }
 // Layout preferences contain only geometry, never combat or chat data.
 const LAYOUT_KEY='silvercore.panel.layout.v1';
@@ -253,6 +253,8 @@ export function installPanel(bridge){
         item.setAttribute('aria-pressed',String(selected===b.id));item.title=abilityHelp(b);const wrap=el('div','sc-choice');wrap.append(item,info(b.name,abilityHelp(b)));grid.append(wrap);
       }
       actions.append(grid);
+      const cooling=s.unavailableAbilities.filter(x=>x.reason==='COOLDOWN');
+      if(cooling.length){const actor=s.actors.find(a=>a.id===s.next);actions.append(el('p','sc-hint','Cooling down: '+cooling.map(x=>(actor.abilities?.find(b=>b.id===x.id)?.name??x.id)+' (ready R'+x.readyRound+')').join(' · ')));}
       const ability=s.nextAbilities.find(b=>b.id===selected);
       if(ability){
         actions.append(el('h3','sc-section-title','Choose a target'));

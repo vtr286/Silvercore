@@ -1,20 +1,146 @@
-SILVERCORE 0.5.1 — JRPG SANDBOX
+SILVERCORE 0.6.0-alpha.1 — EXPERIMENTAL ABILITY LAB
+===================================================
+This is an isolated prototype based on 0.5.2, not the finished 0.6.0.
+Use a disposable sandbox chat and back up your current extension.
+Do not install both versions simultaneously (identical tool names).
+Install by replacing the existing SilverCore extension files in your
+test repository/installation; reload and check the version. Keep 0.5.2
+for your normal sessions. Do not downgrade a prototype encounter with
+new ability fields; retain its export and use a fresh chat after rollback.
+No live campaign or tracker integration.
+
+PROTOTYPE WORKFLOW
+1. Open a disposable chat, SilverCore > New encounter; Load STATUS.
+2. Open an actor card (e.g. V, Mage, Healer).
+3. Select Library ability from the dropdown, then Add library ability.
+   The 12 built-in examples have descriptions, legal mechanics and
+   baseline values; the copy in the actor can be edited freely.
+   The current prototype still uses single-target combat actions only.
+4. Save an ability to a named library: open Ability lab, enter a unique
+   Ability library name, then open an actor ability and select Save
+   ability to library. Character proficiency is stripped to zero in
+   reusable definitions. Each actor chooses its own proficiency.
+5. The Ability lab also has a JSON textarea. Load, copy or paste JSON,
+   validate and use it in the current draft or explicitly save it to
+   the named local library. Libraries are browser-local, at most
+   150 definitions / 180 KB. Copy JSON to transfer between devices.
+   The "Copy built-in definitions into JSON" button replaces draft text
+   only; validate/use or save afterward. Edits do not change copies
+   already assigned to actors or previously saved encounters.
+6. Validate draft, Start encounter. Use normal panel/GM workflow.
+   All abilities are explicit snapshots in the journal's setup config.
+   Existing 0.5.2 encounters are unaffected.
+
+NEW OPTIONAL ABILITY FIELDS
+description: plain text, at most 1000 characters; no execution.
+cooldown: integer 0–10. If used in round R with cooldown N > 0,
+  next use is R+N+1. The casting round and N full subsequent rounds
+  are blocked, including extra enemy slots; rejected attempts cost
+  nothing. Skipped turns don't pause the clock; it is round-based.
+  Read state, inspector, compact results and combat log show readiness.
+effects[].recipient: TARGET (default, old behavior) or SOURCE.
+  SOURCE refers to the casting actor. ON_DAMAGE requires actual HP
+  damage from the primary attack, even if the primary target dies.
+  ON_USE applies regardless of damage to its living recipient.
+  Old stored definitions lacking these fields retain exact mechanics.
+  No scripts, arbitrary formula evaluation, randomness or unbounded
+  custom effects. All definitions go through the engine validator.
+
+EXAMPLE: Bastion Bash (physical melee, 5 MP, 0.9 ATK power)
+  STUN x1 on target + barrier on caster (floor(ATK*0.25)),
+  both on damage; cooldown 1 full subsequent round.
+  This is a sample, not a balance commitment for a real campaign.
+EXAMPLE: Glacial Prison (magic ice, 6 MP, 0.8 MATK power)
+  FREEZE x1 on damage, cooldown 2 full subsequent rounds.
+EXAMPLE: Restoring Gleam (heal, 6 MP, 0.8 WIS)
+  Heals living ally, then applies REGEN x2 (floor(WIS*0.15)).
+
+NOT IMPLEMENTED IN THIS PROTOTYPE
+AoE / rows / multi-target, revival, cleanse, dispel, conditional effect
+chains, resource pools beyond MP, charge-up/channeling, reactions,
+passives, chance-based effects, class progression and lorebook syncing.
+They need design decisions and regression tests before full 0.6.0.
+Ability templates do not yet replace the generator's species pools.
+
+Tests: node --test *.mjs (78 tests, including catalogue, local isolation,
+cooldown rejection/replay, caster effects, multi-slot and mocked panel).
+Tested actual historical Thorn Heart journal: same ledger except version.
+
+
+----- Historical 0.5.2 manual below (superseded where conflicting) -----
+
+SILVERCORE 0.5.2 — JRPG SANDBOX
 ==============================
 
 UPDATE VIA GITHUB (existing GitHub-installed extension)
-1. Download this ZIP, extract it, and upload all nineteen files inside
+1. Download this ZIP, extract it, and upload all files inside
    its SilverCore folder to the ROOT of your Silvercore repository.
    Replace same-name files on main; leave GitHub README.md alone.
    Do not upload the ZIP or an enclosing SilverCore folder.
-2. Commit changes (e.g. "SilverCore v0.5.1").
+2. Commit changes (e.g. "SilverCore v0.5.2").
 3. SillyTavern: Extensions > Manage Extensions > SilverCore (Sandbox)
    > update/download icon. Reload after completion.
-4. Verify version 0.5.1. Open a disposable test chat with function
+4. Verify version 0.5.2. Open a disposable test chat with function
    calling enabled. Prior 0.3.1 fixed-scenario saves can still replay;
    test new custom encounters in a fresh chat first.
 For a manual installation, close SillyTavern; move old folder outside
 extensions; extract new SilverCore folder there, start and reload.
 Never keep two versions active with the same tool names.
+
+NEW IN 0.5.2: ENEMY IDENTITY, BESTIARY AND THREAT WARNINGS
+- 75 species/templates, 16 families, native habitats, ecological
+  associations, basic moves and species-specific optional move pools.
+  Familiar species can repeat with bounded stat/loadout variation.
+  AUTO picks compatible groups; an explicit family or named template
+  can override ecology and will warn if outside its normal habitat.
+  Terrain/time weight eligible species. No simulated wildlife behavior.
+- Identity includes family, species, variant, role, level, origin and
+  optional lore. Identity is saved with the exact combat definition.
+  Names range from bare species to variants, exceptional species,
+  proper names and titles; no compulsory location prefix.
+- Named enemies: New encounter > Generate encounter > Named / lorebook
+  enemies. Enter exact name, optional species, template, level (0
+  automatic), lore notes; Add named enemy; Generate enemy draft.
+  Review the enemy roster and edit stats/abilities before Start.
+  If specifying a custom non-catalogue species, its name/lore remain
+  exact and the chosen template supplies only provisional mechanics.
+  Advanced JSON accepts objects with name, template OR family,
+  optional species, role, level, lore and overrides. Example:
+  [{"name":"Nemea","species":"Crowned Root Horror","family":"PLANT",
+    "role":"guard","level":12,"lore":"Orchard guardian",
+    "overrides":{"maxHP":250,"atk":35,"roundActions":2}}]
+  Overrides use the current actor schema (HP/MP, stats, affinities,
+  abilities, rank, row, resolve, roundActions); omitted values are
+  drafted. Explicit maxHP/maxMP default current HP/MP to that maximum
+  unless hp/mp is also provided. Exact overrides are NOT rebalanced.
+  Named count auto defaults to the number of named inputs; select a
+  larger explicit count to add compatible procedural enemies.
+  GM may call SilverCoreGenerate with namedEnemiesJson (the same
+  JSON array as a string) and approved partyJson. No automatic
+  lorebook retrieval or interpretation: GM supplies structured lore.
+  The result is a draft; no automatic start or writes.
+- Campaign bestiary (local) in the editor: enter a unique campaign
+  name, add named inputs to the bestiary, or save an exact edited
+  generated enemy using its roster button. Load bestiary and copy
+  its JSON for export; paste then Save bestiary JSON for import.
+  Up to 100 templates per explicit campaign namespace on this browser.
+  Changes are explicit, not performed by GM tool calls; different
+  devices require JSON transfer. This is not live campaign integration.
+- Threat estimates are warning-only: OVERWHELMING (both samples lose),
+  DANGEROUS (loss, limit, downed ally or low remaining HP), LOW
+  (both victories >=85% starting HP), MODERATE otherwise. No hidden
+  post-probe adjustment. Two 96-action sample policies are not a
+  calibrated win probability, and manual edits invalidate the snapshot.
+- All sandbox actor information remains visible. Configurable fog of
+  war for actual campaigns must wait for campaign integration.
+- No changes to damage/status resolution or save rules. Existing
+  0.5.1 saves replay exactly; new definitions carry optional identity
+  and should not be downgraded. Seeds are version-specific.
+- Local tests: node --test *.mjs. Includes species, custom definitions,
+  bestiary isolation, legacy replay, panel and combat regression tests.
+
+The 0.5.1 section below is historical; its auto-adjustment, naming
+and family-count descriptions are superseded by 0.5.2.
 
 NEW IN 0.5.1: ENCOUNTER BALANCE & ECOLOGY (SANDBOX)
 - 38 environments, 14 families (+ AUTO), terrain, condition, time.

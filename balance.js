@@ -22,6 +22,7 @@ export function probeEncounter(config,limit=96){
      score=Math.min(dmg,t.hp)+(dmg>=t.hp?12:0)-action.mpCost*.8;
      if(policy==='CONTROL'||!ally){
       for(const e of action.effects??[])if(e.condition==='ON_USE'||dmg>0){
+       if(e.recipient==='SOURCE'){if(!source.statuses.some(x=>x.status===e.status)&&['PROTECT','SHELL','EMPOWER','MIGHT','REGEN','BARRIER','HASTE'].includes(e.status))score+=4;continue;}
        if(denial.includes(e.status)&&!t.statuses.some(x=>x.status==='RESOLVE'||denial.includes(x.status))&&!(action.targetNotes?.[id]??[]).some(n=>n.startsWith(e.status+':')))score+=t.hp>dmg?20:0;
        if(['POISON','BLEED','BURN'].includes(e.status)&&!t.statuses.some(x=>x.status===e.status))score+=4;
       }

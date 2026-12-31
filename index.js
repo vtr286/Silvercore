@@ -3,6 +3,7 @@ import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
 import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS} from './generator.js';
+import {parseIdentities} from './identity.js';
 import {setupBattle} from './encounter.js';
 import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
 const sessions=new Map(),loadErrors=new Map();
@@ -141,9 +142,9 @@ const modes=['COMPACT','DETAILED','DEBUG'];
 const modeOf=(args,session)=>modes.includes(args?.report)?args.report:session?.report??'COMPACT';
 function compact(s,read=false){
   const nextAbilities=s.nextAbilities.map(b=>({
-    id:b.id,...(b.name!==b.id?{name:b.name}:{}),mpCost:b.mpCost,
+    id:b.id,...(b.name!==b.id?{name:b.name}:{}),mpCost:b.mpCost,...(b.cooldown?{cooldown:b.cooldown}:{}),
     ...(b.kind==='DAMAGE'?{power:b.power,type:b.category,affinity:b.element??b.form,...(b.hits>1?{hits:b.hits}:{}),...(b.proficiency?{proficiency:b.proficiency}:{})}:b.kind==='HEAL'?{healPower:b.power}:{}),
-    ...(b.effects?.length?{effects:b.effects.map(e=>({status:e.status,duration:e.duration,condition:e.condition,...(e.blocks?{blocks:e.blocks}:{}),...(e.stat?{stat:e.stat,coefficient:e.coefficient}:e.flat!==undefined?{flat:e.flat}:{}),...(e.cap!==undefined?{cap:e.cap}:{})}))}:{}),
+    ...(b.effects?.length?{effects:b.effects.map(e=>({status:e.status,duration:e.duration,condition:e.condition,...(e.recipient?{recipient:e.recipient}:{}),...(e.blocks?{blocks:e.blocks}:{}),...(e.stat?{stat:e.stat,coefficient:e.coefficient}:e.flat!==undefined?{flat:e.flat}:{}),...(e.cap!==undefined?{cap:e.cap}:{})}))}:{}),
     targets:b.targets,...(b.targetNotes?{targetNotes:b.targetNotes}:{})
   }));
   return {round:s.round,next:s.next,nextController:s.nextController,actions:s.actions,
@@ -160,7 +161,7 @@ function briefEvent(e){
 }
 function briefResult(r){
   const o={round:r.round,actor:r.actor,ability:r.ability,target:r.target};
-  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter'])if(r[k]!==undefined)o[k]=r[k];
+  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter','cooldownReadyRound'])if(r[k]!==undefined)o[k]=r[k];
   if(r.mpBefore!==r.mpAfter)o.mpAfter=r.mpAfter;
   const affinity=r.hits?.[0]?.affinity;if(affinity&&affinity!=='NEUTRAL')o.affinity=affinity;
   const absorbed=r.hits?.filter(h=>h.absorbed).reduce((sum,h)=>sum+h.effectiveHealing,0);if(absorbed!==undefined&&r.hits?.some(h=>h.absorbed))o.absorbedHealing=absorbed;
@@ -393,14 +394,14 @@ function register(){
   });
   registerFunctionTool({
     name:'SilverCoreGenerate',displayName:'SilverCore — Generate Encounter Draft',
-    description:'Read-only sandbox draft generation when the player requests it. GM maps narrative context to biome, opening, family and difficulty. BOSS only on explicit player-approved boss intent. partyJson must be an explicit approved allied actor array or full exported editor config (only allies used); never infer or invent party stats, levels or abilities. Return draft for review and import; do not start an encounter, mutate combat, update trackers or claim balance is guaranteed.',
-    parameters:schema({partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},terrain:{type:'string',enum:[...TERRAIN]},condition:{type:'string',enum:[...CONDITIONS]},time:{type:'string',enum:[...TIMES]},bossComposition:{type:'string',enum:[...BOSS_COMPOSITIONS]},enemyNames:{type:'array',items:{type:'string',maxLength:80},maxItems:6},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
-    action:asJSON(({partyJson,...options})=>{
+    description:'Read-only sandbox draft generation when the player requests it. GM maps narrative context to biome, opening, family and difficulty. BOSS only on explicit player-approved boss intent. partyJson must be an explicit approved allied actor array or full exported editor config (only allies used); never infer or invent party stats, levels or abilities. For lorebook enemies, namedEnemiesJson is an array of objects with exact name, template ID or explicit family, optional species, role, level, lore and overrides. Lore is descriptive, not executed; use structured overrides to preserve known mechanics. Return draft for review and import; do not start an encounter, mutate combat, update trackers or claim balance is guaranteed.',
+    parameters:schema({namedEnemiesJson:{type:'string',description:'Optional JSON array of named enemy specifications (maximum six). Keep exact lore names; explicit family or built-in template ID is required.'},partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},terrain:{type:'string',enum:[...TERRAIN]},condition:{type:'string',enum:[...CONDITIONS]},time:{type:'string',enum:[...TIMES]},bossComposition:{type:'string',enum:[...BOSS_COMPOSITIONS]},enemyNames:{type:'array',items:{type:'string',maxLength:80},maxItems:6},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
+    action:asJSON(({partyJson,namedEnemiesJson,...options})=>{
       try{
         if(typeof partyJson!=='string'||new TextEncoder().encode(partyJson).length>180000)throw new Error('Explicit approved party JSON required (maximum 180 KB).');
         const parsed=JSON.parse(partyJson);
         const party=Array.isArray(parsed)?parsed:parsed?.actors?.filter(a=>a.side==='ALLY');
-        const result=generateEncounter(party,options);
+        const result=generateEncounter(party,{...options,...(namedEnemiesJson===undefined?{}:{namedEnemies:parseIdentities(namedEnemiesJson)})});
         return {ok:true,instruction:'DRAFT ONLY: player reviews and imports config via New encounter > Import / export encounter JSON. Do not start or resolve actions.',...result};
       }catch(e){return error('INVALID_GENERATION_INPUT',e.message)}
     }),stealth:false,

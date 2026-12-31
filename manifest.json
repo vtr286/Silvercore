@@ -1,11 +1,11 @@
 {
-  "display_name": "SilverCore (Sandbox)",
+  "display_name": "SilverCore (Sandbox prototype)",
   "loading_order": 100,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "author": "SilverCore",
-  "version": "0.5.1",
+  "version": "0.6.0-alpha.1",
   "auto_update": false,
   "css": "style.css"
 }

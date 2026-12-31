@@ -36,7 +36,8 @@ export function noteHelp(note){
 export function abilityHelp(b){
  if(b.id==='defend')return 'Free · self\n'+text.DEFEND;
  if(b.id==='reposition')return 'Free · changes front/back row.\nConsumes the current turn. Living front enemies protect their own rear from melee.';
- const lines=[b.mpCost+' MP'];
+ const lines=[...(b.description?[b.description]:[]),b.mpCost+' MP'];
+ if(b.cooldown)lines.push('Cooldown: '+b.cooldown+' full subsequent round(s); cannot repeat in the casting round.');
  if(b.kind==='DAMAGE'){
   lines.push(b.category+' · '+b.range+' · '+(b.element??b.form??'untyped')+' · '+b.hits+' hit(s)');
   lines.push('Raw per hit = floor('+ (b.category==='PHYSICAL'?'ATK':'MATK')+' × '+b.power+'). Subtract '+(b.category==='PHYSICAL'?'DEF':'MDEF')+', then apply affinity, proficiency and other modifiers; mitigation follows.');
@@ -44,7 +45,7 @@ export function abilityHelp(b){
  else if(b.kind==='STATUS')lines.push('Status · '+b.range+' · '+b.targetSide);
  if(b.proficiency!==undefined)lines.push('Proficiency '+b.proficiency+' · ×'+[1,1.05,1.1,1.15,1.2][Math.floor(b.proficiency/25)]);
  for(const e of b.effects??[]){
-  lines.push(e.status+' · '+e.duration+(['POISON','BURN','BLEED','REGEN','STUN','FREEZE','SLEEP'].includes(e.status)?' activation(s)':' full subsequent round(s)'));
+  lines.push((e.recipient==='SOURCE'?'Self: ':'')+e.status+' · '+e.duration+(['POISON','BURN','BLEED','REGEN','STUN','FREEZE','SLEEP'].includes(e.status)?' activation(s)':' full subsequent round(s)'));
   lines.push((text[e.status]??'')+' '+(e.condition==='ON_DAMAGE'?'Requires actual HP damage.':'Applied on use.'));
   if(e.flat!==undefined)lines.push('Base potency: '+e.flat);
   if(e.stat)lines.push('Base potency: floor('+e.stat+' × '+e.coefficient+')');
@@ -73,6 +74,7 @@ export function inspectAbilities(actor,formation){
   const reasons=[];
   if(actor.hp===0)reasons.push('Down');
   if(b.mpCost>actor.mp)reasons.push('Insufficient MP');
+  if(actor.cooldowns?.[b.id])reasons.push('Ready R'+actor.cooldowns[b.id]);
   if(silenced&&spell)reasons.push('Silenced');
   return {id:b.id,name:b.name,mpCost:b.mpCost,category:b.kind==='DAMAGE'?b.category:b.kind==='HEAL'?'Healing':b.kind==='STATUS'?'Status':'Basic action',description:abilityHelp(b),reasons};
  });

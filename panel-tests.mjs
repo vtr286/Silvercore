@@ -104,13 +104,18 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  const restored=await state();assert.equal(restored.state.actions,6);assert.equal(restored.state.next,'E3');assert.equal(restored.state.actors.find(a=>a.id==='V').hp,48);assert.match(restored.timelineNote,/Checkpoint restored/);
  assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.panelOnly,true);
  ctx.chatId='two';emit('chat');assert.equal(root.hidden,false);assert.equal(find('button','SilverCore · New encounter').hidden,false);
- click('SilverCore · New encounter');click('Add ally');click('Add enemy');click('Validate draft');assert.match(root.textContent,/Valid · 8 actors/);
+ click('SilverCore · New encounter');click('Add ally');click('Add enemy');
+ const libraryName=all().find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Ability library name').children[1];
+ libraryName.value='Prototype campaign';libraryName.dispatchEvent({type:'input'});
+ click('Save ability to library');assert.match(storage.get('silvercore.abilities.v1:Prototype%20campaign'),/attack/);
+ click('Add library ability');assert.match(root.textContent,/Bracing Cut/);
+ click('Validate draft');assert.match(root.textContent,/Valid · 8 actors/);
  click('Start encounter');let custom=await state();assert.equal(custom.state.actors.length,8);assert.equal(custom.state.actions,0);assert.equal(custom.state.controlMode,'FULL_PARTY');
- assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.scenario,'CUSTOM');assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.actors.length,8);
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.scenario,'CUSTOM');assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.actors.length,8);assert.ok(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.actors.find(a=>a.id==='V').abilities.some(a=>a.id==='bracing_cut'));
  // Contextual generation preview is local, with no writes until explicit Start.
  const beforeGen=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
  click('New encounter');click('Generate enemy draft');
- assert.match(root.textContent,/Local balance probe/);
+ assert.match(root.textContent,/Estimated threat:/);
  assert.match(root.textContent,/Generation snapshot/);assert.match(root.textContent,/Seed/);
  assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeGen);
  assert.equal((await state()).state.actors.length,8);
@@ -136,8 +141,15 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  ctx.chatId='three';emit('chat');click('SilverCore · New encounter');
  const changeField=(label,value,type)=>{const f=all().find(n=>n.tagName==='label'&&n.children[0]?.textContent===label);assert.ok(f,label);const node=f.children[1];node.value=value;node.dispatchEvent({type});};
  changeField('Difficulty','HARD','change');changeField('Enemy count (0 = Auto)','1','input');changeField('Opening','AMBUSHED','change');
+ changeField('Exact name','Varkesh','input');changeField('Species (optional)','Root horror','input');changeField('Mechanical template','treant','change');changeField('Campaign bestiary name','Test campaign','input');
+ click('Add named enemy');click('Add named inputs to bestiary');
+ assert.match(storage.get('silvercore.bestiary.v1:Test%20campaign'),/Varkesh/);
+ const draftTool=await call('SilverCoreGenerate',{partyJson:JSON.stringify(ctx.chatMetadata?.silvercore_sandbox_v1?.setup?.config?.actors??(await import('./scenarios.js')).getScenario('STATUS').actors.filter(a=>a.side==='ALLY')),level:4,biome:'FOREST',difficulty:'NORMAL',namedEnemiesJson:'[{"name":"Lore adversary","family":"PLANT","level":7}]'});
+ assert.equal(draftTool.ok,true);assert.equal(draftTool.config.actors.find(a=>a.side==='ENEMY').name,'Lore adversary');
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1,undefined);
+ 
  click('Generate enemy draft');assert.match(root.textContent,/3 slot\(s\)\/round/);click('Start encounter');
- const multi=await state();assert.equal(multi.state.nextController,'GM');assert.equal(multi.state.actors.find(a=>a.side==='ENEMY').roundActions,3);
+ const multi=await state();assert.equal(multi.state.nextController,'GM');assert.equal(multi.state.actors.find(a=>a.side==='ENEMY').roundActions,3);assert.equal(multi.state.actors.find(a=>a.side==='ENEMY').name,'Varkesh');assert.equal(multi.state.actors.find(a=>a.side==='ENEMY').identity.species,'Root horror');
  click('Prepare GM handoff');assert.match(input.value,/actionIndex 0/);push(input.value);input.value='';
  const a=multi.state.nextAbilities.find(a=>a.kind==='DAMAGE');const req={round:multi.state.round,actor:multi.state.next,ability:a.id,target:a.targets[0]};
  assert.equal((await call('SilverCoreAct',req)).code,'ACTION_INDEX_REQUIRED');

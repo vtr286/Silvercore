@@ -59,6 +59,8 @@ export const ROLES={
  DEMON:[['Fiend','striker'],['Imp','caster'],['Hellguard','guard']],
  SPIRIT:[['Apparition','caster'],['Shade','swift'],['Guardian','guard']],
  CELESTIAL:[['Luminary','caster'],['Wardkeeper','guard'],['Herald','ranged']],
+ AVIAN:[['Razorwing','ranged']],
+ REPTILIAN:[['Basilisk','guard']],
  ABERRATION:[['Crawler','striker'],['Eye','caster'],['Maw','guard']]
 };
 export const FAMILIES=Object.freeze(['AUTO',...Object.keys(ROLES)]);
