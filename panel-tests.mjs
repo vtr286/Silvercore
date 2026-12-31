@@ -155,6 +155,47 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal((await call('SilverCoreAct',req)).code,'ACTION_INDEX_REQUIRED');
  const committed=await call('SilverCoreAct',{...req,actionIndex:0});assert.ok(committed.ok);assert.equal(committed.state.actions,1);
  assert.equal((await state()).state.turnSlots.filter(s=>s.id===req.actor).length,3);
+ // Alpha.2: local selected targets and compact GM ALL results with a saved seed.
+ ctx.chatId='four';emit('chat');click('SilverCore · New encounter');
+ const cfg=(await import('./scenarios.js')).getScenario('STATUS');
+ const catalogue=(await import('./abilities.js')).builtInAbilities();
+ cfg.combatSeed='panel-alpha2';cfg.actors.find(x=>x.id==='V').spd=40;cfg.actors.find(x=>x.id==='V').matk=30;
+ cfg.actors.find(x=>x.id==='V').abilities=[catalogue.find(x=>x.id==='chain_lightning')];
+ const caster=cfg.actors.find(x=>x.id==='E3');caster.spd=35;caster.abilities=[catalogue.find(x=>x.id==='frost_nova')];caster.mp=20;
+ const textbox=all().find(n=>n.attrs['aria-label']==='Encounter JSON');textbox.value=JSON.stringify(cfg);click('Import JSON');click('Start encounter');
+ click('Chain Lightning 8 MP');click('Sentinel');click('Scout');click('Execute Chain Lightning');
+ click('Prepare GM handoff');assert.match(input.value,/E1,E2/);push(input.value);input.value='';
+ let grouped=await state();assert.equal(grouped.state.actions,1);assert.deepEqual(grouped.localCommitted[0].result.targetResults.map(t=>t.target),['E1','E2']);assert.equal(grouped.state.actors.find(x=>x.id==='V').mp,17);
+ const menu=(await call('SilverCoreState',{report:'COMPACT'})).state.nextAbilities.find(a=>a.id==='frost_nova');assert.deepEqual(menu.targetGroups.ALL,['V','A1','A2']);
+ const groupResult=await act(1,'E3','frost_nova','ALL');assert.ok(groupResult.ok);assert.equal(groupResult.result.targetResults.length,3);assert.ok(groupResult.result.events.some(e=>e.includes('chance')));
+ assert.equal(groupResult.result.mpAfter,11);assert.equal(groupResult.state.actions,2);
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.combatSeed,'panel-alpha2');
+ // Alpha.3: tabs are presentation-only. Graphical designer commits only to draft.
+ const visible=n=>n.hidden?[]:[n,...n.children.flatMap(visible)];
+ const vclick=txt=>{const b=visible(root).find(n=>n.tagName==='button'&&n.textContent.trim()===txt);assert.ok(b,'missing visible button '+txt);b.click();return b};
+ const fieldVisible=(label,value,type='input')=>{const f=visible(root).find(n=>n.tagName==='label'&&n.children[0]?.textContent===label);assert.ok(f,label);const node=f.children[1];node.value=value;node.dispatchEvent({type});};
+ if(visible(root).some(n=>n.className==='sc-launch'))visible(root).find(n=>n.className==='sc-launch').click();
+ vclick('Log · 2');assert.ok(visible(root).some(n=>n.className==='sc-log-entry'));assert.equal(visible(root).some(n=>n.className==='sc-actions'),false);
+ visible(root).find(n=>n.className==='sc-tab'&&n.textContent.startsWith('Saves · ')).click();assert.ok(visible(root).some(n=>n.textContent==='Create checkpoint'));vclick('Battle');assert.ok(visible(root).some(n=>n.className==='sc-actions'));
+ const beforeDesign=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
+ vclick('New encounter');vclick('Abilities');vclick('Design new ability');
+ fieldVisible('Ability name','Winter Verdict');fieldVisible('MP cost','7');
+ fieldVisible('Target mode','ALL','change');vclick('Add effect');fieldVisible('Chance % (blank = guaranteed)','150');
+ const applyButton=()=>visible(root).find(n=>n.tagName==='button'&&n.textContent==='Apply ability to draft');
+ assert.equal(applyButton().disabled,true);fieldVisible('Chance % (blank = guaranteed)','50');
+ assert.equal(applyButton().disabled,false);vclick('Apply ability to draft');
+ assert.ok(visible(root).some(n=>n.textContent==='Edit Winter Verdict'));
+ assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
+ vclick('Edit Winter Verdict');fieldVisible('Ability name','Discarded');vclick('Cancel design');assert.ok(visible(root).some(n=>n.textContent==='Edit Winter Verdict'));
+ vclick('Party');
+ const mage=visible(root).find(n=>n.tagName==='details'&&n.children[0]?.textContent==='Mage · A1');assert.ok(mage);mage.open=true;mage.dispatchEvent({type:'toggle'});
+ const libfield=descendants(mage).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Library ability');
+ libfield.children[1].value='Custom · Winter Verdict (skill_1)';libfield.children[1].dispatchEvent({type:'change'});
+ const mage2=visible(root).find(n=>n.tagName==='details'&&n.children[0]?.textContent==='Mage · A1');
+ descendants(mage2).find(n=>n.tagName==='button'&&n.textContent==='Add library ability').click();
+ assert.ok(visible(root).some(n=>n.textContent==='Winter Verdict · DAMAGE'));
+ vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
+ vclick('Cancel');assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);

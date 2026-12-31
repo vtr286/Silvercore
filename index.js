@@ -144,15 +144,19 @@ function compact(s,read=false){
   const nextAbilities=s.nextAbilities.map(b=>({
     id:b.id,...(b.name!==b.id?{name:b.name}:{}),mpCost:b.mpCost,...(b.cooldown?{cooldown:b.cooldown}:{}),
     ...(b.kind==='DAMAGE'?{power:b.power,type:b.category,affinity:b.element??b.form,...(b.hits>1?{hits:b.hits}:{}),...(b.proficiency?{proficiency:b.proficiency}:{})}:b.kind==='HEAL'?{healPower:b.power}:{}),
-    ...(b.effects?.length?{effects:b.effects.map(e=>({status:e.status,duration:e.duration,condition:e.condition,...(e.recipient?{recipient:e.recipient}:{}),...(e.blocks?{blocks:e.blocks}:{}),...(e.stat?{stat:e.stat,coefficient:e.coefficient}:e.flat!==undefined?{flat:e.flat}:{}),...(e.cap!==undefined?{cap:e.cap}:{})}))}:{}),
-    targets:b.targets,...(b.targetNotes?{targetNotes:b.targetNotes}:{})
+    ...(b.effects?.length?{effects:b.effects}:{}),
+    ...(b.targetMode?{targetMode:b.targetMode}:{}),...(b.maxTargets?{maxTargets:b.maxTargets}:{}),
+    ...(b.requirements?{requirements:b.requirements}:{}),...(b.powerModifiers?{powerModifiers:b.powerModifiers}:{}),
+    targets:b.targets,...(b.targetGroups?{targetGroups:b.targetGroups}:{}),...(b.targetNotes?{targetNotes:b.targetNotes}:{})
   }));
   return {round:s.round,next:s.next,nextController:s.nextController,actions:s.actions,
     outcome:s.outcome,...((s.actors.find(a=>a.id===s.next)?.roundActions??1)>1?{nextActionIndex:s.actions}:{}),...(s.controlledAlive.length===0?{controlledAlive:[]}:{}),
-    ...(read?{sandbox:s.sandbox,version:s.version,encounter:s.encounter,opening:s.opening,formation:s.formation,order:s.order,...(s.turnSlots?{turnSlots:s.turnSlots}:{}),done:s.done,pending:s.pending,skipped:s.skipped,controlMode:s.controlMode,controlledIds:s.controlledIds,delegatedActor:s.delegatedActor,playerDown:s.playerDown}:{}),
+    ...(read?{sandbox:s.sandbox,version:s.version,encounter:s.encounter,...(s.combatSeed?{combatSeed:s.combatSeed}:{}),opening:s.opening,formation:s.formation,order:s.order,...(s.turnSlots?{turnSlots:s.turnSlots}:{}),done:s.done,pending:s.pending,skipped:s.skipped,controlMode:s.controlMode,controlledIds:s.controlledIds,delegatedActor:s.delegatedActor,playerDown:s.playerDown}:{}),
     ledger:s.ledger,nextAbilities,...(s.unavailableAbilities.length?{unavailableAbilities:s.unavailableAbilities}:{})};
 }
 function briefEvent(e){
+  if(e.type==='ROLL')return e.actor+' '+e.effect+' chance '+e.chance+'% · roll '+e.roll+' · '+(e.success?'PASS':'MISS');
+  if(e.type==='RESOURCE')return e.actor+' '+e.operation+' '+e.resource+' '+e.before+'→'+e.after+(e.source?' · '+e.source+' MP '+e.sourceBefore+'→'+e.sourceAfter:'');
   if(e.type==='TICK')return 'R'+e.round+' '+e.actor+' '+e.status+' '+e.hpBefore+'→'+e.hpAfter+' HP ('+e.remaining+' left)';
   if(e.type==='SKIP')return 'R'+e.round+' '+e.actor+' SKIP '+e.statuses.join('+');
   if(e.type==='END')return e.outcome;
@@ -161,9 +165,10 @@ function briefEvent(e){
 }
 function briefResult(r){
   const o={round:r.round,actor:r.actor,ability:r.ability,target:r.target};
-  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter','cooldownReadyRound'])if(r[k]!==undefined)o[k]=r[k];
+  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter','cooldownReadyRound','powerFactors'])if(r[k]!==undefined)o[k]=r[k];
   if(r.mpBefore!==r.mpAfter)o.mpAfter=r.mpAfter;
-  const affinity=r.hits?.[0]?.affinity;if(affinity&&affinity!=='NEUTRAL')o.affinity=affinity;
+  if(r.targetResults)o.targetResults=r.targetResults.map(t=>{const out={target:t.target};for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','powerFactors'])if(t[k]!==undefined)out[k]=t[k];const affinities=[...new Set(t.hits?.map(h=>h.affinity).filter(x=>x&&x!=='NEUTRAL'))];if(affinities.length)out.affinities=affinities;const absorbed=t.hits?.filter(h=>h.absorbed).reduce((n,h)=>n+h.effectiveHealing,0);if(t.hits?.some(h=>h.absorbed))out.absorbedHealing=absorbed;return out;});
+  const affinity=r.targetResults?null:r.hits?.[0]?.affinity;if(affinity&&affinity!=='NEUTRAL')o.affinity=affinity;
   const absorbed=r.hits?.filter(h=>h.absorbed).reduce((sum,h)=>sum+h.effectiveHealing,0);if(absorbed!==undefined&&r.hits?.some(h=>h.absorbed))o.absorbedHealing=absorbed;
   if(r.skipped?.length)o.skipped=r.skipped;
   if(r.events?.length)o.events=r.events.map(briefEvent);
@@ -306,7 +311,7 @@ function panelRetry(req){
 function localLine(entry){
   if(entry.kind==='DELEGATE')return 'R'+entry.round+' '+entry.actor+' delegated this turn';
   const r=entry.result;
-  return 'R'+r.round+' '+r.actor+' '+r.ability+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage:'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.events?.length?' | '+r.events.join('; '):'');
+  return 'R'+r.round+' '+r.actor+' '+r.ability+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage:'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.targetResults?.length?' | '+r.targetResults.map(t=>t.target+': '+(t.effectiveDamage!==undefined?t.effectiveDamage+' HP lost':t.effectiveHealing!==undefined?'+'+t.effectiveHealing+' HP':'')+' HP '+t.hpAfter).join('; '):'')+(r.events?.length?' | '+r.events.join('; '):'');
 }
 function panelHandoff(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
@@ -321,7 +326,7 @@ function panelHandoff(req){
     'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
     'Ledger: '+state.ledger.replaceAll('\n','; '),
     ...((state.actors.find(a=>a.id===state.next)?.roundActions??1)>1?['Multi-slot turn: pass actionIndex '+state.actions+' to SilverCoreAct. Update from each result.']:[]),
-    'Legal next: '+state.nextAbilities.map(a=>a.id+' -> '+a.targets.join(',')).join(' / '),
+    'Legal next: '+state.nextAbilities.map(a=>a.id+' -> '+a.targets.join(' | ')).join(' / '),
     state.controlledAlive.length?'Continue only GM turns until PLAYER or end.':'I authorize continuing GM turns while all controlled actors are down; stop at any PLAYER turn or end.',
     'Use tool results, stop at PLAYER, narrate only committed actions. No campaign writes.)'].join('\n');
   session.handoffDraft=draft;
@@ -414,7 +419,7 @@ function register(){
   });
   registerFunctionTool({
     name:'SilverCoreAct',displayName:'SilverCore — Resolve Action',
-    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target. Multi-slot enemies require actionIndex equal to current state.actions (nextActionIndex in COMPACT); follow next after every success. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control. Panel actions already committed; SYNC_REQUIRED means read State; PANEL_ONLY means wait for player tap.',
+    description:'Resolve one legal nextAbilities action using exact round, next actor, listed target token (exact string: actor ID, comma-separated selected IDs, FRONT/BACK for row or ALL for all). targetGroups lists affected actors; one action costs MP once. Narrate per-target results and effects. Multi-slot enemies require actionIndex equal to current state.actions (nextActionIndex in COMPACT); follow next after every success. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control. Panel actions already committed; SYNC_REQUIRED means read State; PANEL_ONLY means wait for player tap.',
     parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'},actionIndex:{type:'integer',minimum:0},report:{type:'string',enum:modes}},['round','actor','ability','target']),
     shouldRegister:()=>Boolean(current()),action:asJSON(args=>resolve(current(),args)),stealth:false,
   });

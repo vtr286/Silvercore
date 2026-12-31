@@ -1,5 +1,5 @@
-// SilverCore 0.6.0-alpha.1: deterministic JRPG combat, sandbox only. No I/O.
-export const VERSION = '0.6.0-alpha.1';
+// SilverCore 0.6.0-alpha.3: deterministic JRPG combat, sandbox only. No I/O.
+export const VERSION = '0.6.0-alpha.3';
 const OPENINGS = ['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const AFFINITIES = { VERY_WEAK:150, WEAK:125, NEUTRAL:100, RESIST:75, VERY_RESIST:50, IMMUNE:0, ABSORB:100 };
 const FORMS = ['SLASH','PIERCE','BLUNT'];
@@ -35,11 +35,68 @@ const PENALTIES=['BLIND','SLOW','WEAKEN','ARMOR_BREAK'];
 const FACTORS={PROTECT:.75,SHELL:.75,BLIND:.75,SLOW:.75,HASTE:1.25,WEAKEN:.75,ARMOR_BREAK:.75,MIGHT:1.25,EMPOWER:1.25};
 const potencyFields=['stat','coefficient','flat','cap'];
 const validDecimal=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100&&/^\d+(\.\d{1,4})?$/.test(String(v));
+// Advanced ability definitions are bounded data, never executable expressions.
+const TARGET_MODES=['SINGLE','SELECTED','ROW','ALL','SELF'];
+const POSITIVE=['REGEN','PROTECT','SHELL','HASTE','MIGHT','EMPOWER','WARD','BARRIER'];
+const NEGATIVE=STATUS_IDS.filter(id=>!POSITIVE.includes(id));
+const OPS=['APPLY_STATUS','REMOVE_STATUS','RESTORE_HP','RESTORE_MP','DRAIN_MP'];
+const CMP=['LT','LTE','EQ','GTE','GT'];
+function validateCondition(c,depth=0,budget={n:0}){
+  assert(depth<=4&&++budget.n<=32,'Condition tree exceeds limits');
+  assert(c&&typeof c==='object'&&!Array.isArray(c),'Condition must be an object');
+  if(own(c,'all')||own(c,'any')){
+    const k=own(c,'all')?'all':'any';keys(c,[k],'condition');
+    assert(Array.isArray(c[k])&&c[k].length>=1&&c[k].length<=8,'Condition group needs 1–8 children');
+    for(const child of c[k])validateCondition(child,depth+1,budget);return;
+  }
+  if(own(c,'not')){keys(c,['not'],'condition');validateCondition(c.not,depth+1,budget);return;}
+  assert(['SOURCE','TARGET'].includes(c.subject),'Condition subject must be SOURCE or TARGET');
+  if(c.metric==='STATUS'){keys(c,['subject','metric','status'],'condition');assert(STATUS_IDS.includes(c.status)||c.status==='RESOLVE','Unknown condition status');return;}
+  keys(c,['subject','metric','op','value'],'condition');
+  assert(['HP_PERCENT','MP_PERCENT','ROUND'].includes(c.metric)&&CMP.includes(c.op)&&(c.metric==='ROUND'?int(c.value,1,1000000):validDecimal(c.value)),'Invalid numeric condition');
+}
+function conditionMatches(c,source,target,round){
+  if(!c)return true;
+  if(c.all)return c.all.every(x=>conditionMatches(x,source,target,round));
+  if(c.any)return c.any.some(x=>conditionMatches(x,source,target,round));
+  if(c.not)return !conditionMatches(c.not,source,target,round);
+  const a=c.subject==='SOURCE'?source:target;
+  if(c.metric==='STATUS')return a.statuses.some(x=>x.status===c.status);
+  const v=c.metric==='ROUND'?round:c.metric==='HP_PERCENT'?100*a.hp/a.maxHP:a.maxMP?100*a.mp/a.maxMP:0;
+  return {LT:v<c.value,LTE:v<=c.value,EQ:v===c.value,GTE:v>=c.value,GT:v>c.value}[c.op];
+}
+function checkAmount(e,allowMax=false){
+  const hasFlat=own(e,'flat'),hasStat=own(e,'stat')||own(e,'coefficient');
+  assert(hasFlat!==hasStat,'Specify flat potency OR stat and coefficient');
+  if(hasFlat)assert(int(e.flat,0,1000000),'Invalid flat potency');
+  else assert(['ATK','MATK','WIS',...(allowMax?['MAX_HP','MAX_MP']:[])].includes(e.stat)&&validDecimal(e.coefficient),'Invalid potency source');
+  if(own(e,'cap'))assert(int(e.cap,0,1000000),'Invalid potency cap');
+}
+// Stable stateless roll in [0,10000). The committed action index and effect/recipient
+// identify each draw; rejected actions and inspection never advance randomness.
+function effectRoll(seed,action,actor,ability,effect,target){
+  const key=JSON.stringify([seed,action,actor,ability,effect,target]);
+  let h=2166136261;for(let i=0;i<key.length;i++){h^=key.charCodeAt(i);h=Math.imul(h,16777619);}
+  h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;
+  return (h>>>0)%10000;
+}
 function validateEffect(e,kind){
-  keys(e,['status','duration','condition',...potencyFields,'blocks','recipient'],'status effect');
-  if(own(e,'recipient'))assert(['TARGET','SOURCE'].includes(e.recipient),'Effect recipient must be TARGET or SOURCE');
-  assert(STATUS_IDS.includes(e.status)&&int(e.duration,1,20),'Invalid status or duration (1–20)');
+  const op=e&&own(e,'operation')?e.operation:'APPLY_STATUS';
+  assert(OPS.includes(op),'Unsupported effect operation');
+  const common=['operation','condition','recipient','chance','when'];
+  keys(e,[...common,...(op==='APPLY_STATUS'?['status','duration',...potencyFields,'blocks']:op==='REMOVE_STATUS'?['statuses','category']:potencyFields)],'effect');
+  if(own(e,'chance'))assert(validDecimal(e.chance)&&e.chance<=100&&Math.abs(e.chance*100-Math.round(e.chance*100))<1e-8,'Chance must be 0–100 percent, at most two decimals');
+  if(own(e,'when'))validateCondition(e.when);
   assert(['ON_USE','ON_DAMAGE'].includes(e.condition)&&(e.condition!=='ON_DAMAGE'||kind==='DAMAGE'),'Invalid effect trigger');
+  if(own(e,'recipient'))assert(['TARGET','SOURCE'].includes(e.recipient),'Effect recipient must be TARGET or SOURCE');
+  if(op==='REMOVE_STATUS'){
+    assert(own(e,'statuses')!==own(e,'category'),'Specify statuses OR category');
+    if(own(e,'statuses'))assert(Array.isArray(e.statuses)&&e.statuses.length>0&&e.statuses.length<=STATUS_IDS.length&&new Set(e.statuses).size===e.statuses.length&&e.statuses.every(x=>STATUS_IDS.includes(x)),'Invalid removal statuses');
+    else assert(['POSITIVE','NEGATIVE','ALL'].includes(e.category),'Invalid removal category');
+    return;
+  }
+  if(op!=='APPLY_STATUS'){checkAmount(e,true);if(op==='DRAIN_MP')assert(e.recipient!=='SOURCE','Drain requires a target recipient');return;}
+  assert(STATUS_IDS.includes(e.status)&&int(e.duration,1,20),'Invalid status or duration (1–20)');
   const needsPotency=PERIODIC.includes(e.status)||e.status==='BARRIER';
   const hasFlat=own(e,'flat'),hasStat=own(e,'stat')||own(e,'coefficient');
   if(needsPotency){
@@ -51,7 +108,7 @@ function validateEffect(e,kind){
   if(e.status==='WARD')assert(STATUS_IDS.includes(e.blocks)&&e.blocks!=='WARD','WARD must specify one named blocked status');
   else assert(!own(e,'blocks'),'Only WARD accepts blocks');
 }
-const ABILITY_COMMON = ['id','name','kind','mpCost','power','proficiency','spell','effects','thaw','description','cooldown'];
+const ABILITY_COMMON = ['id','name','kind','mpCost','power','proficiency','spell','effects','thaw','description','cooldown','targetMode','maxTargets','requirements','powerModifiers'];
 export function validateAbility(a) {
   const extra=a?.kind==='DAMAGE'?['category','form','element','range','hits']:a?.kind==='STATUS'?['targetSide','range']:[];
   keys(a,[...ABILITY_COMMON,...extra],'ability');
@@ -59,13 +116,22 @@ export function validateAbility(a) {
   assert(['DAMAGE','HEAL','STATUS'].includes(a.kind),'Unsupported ability kind');
   assert(int(a.mpCost,0,1000000)&&int(a.proficiency,0,100),'Invalid MP cost/proficiency');
   assert(typeof a.power==='number'&&Number.isFinite(a.power)&&a.power>=0&&a.power<=100&&/^\d+(\.\d{1,4})?$/.test(String(a.power)),'Power must be a nonnegative decimal with <=4 places');
+  if(own(a,'targetMode'))assert(TARGET_MODES.includes(a.targetMode),'Invalid target mode');
+  if(own(a,'maxTargets'))assert(a.targetMode==='SELECTED'&&int(a.maxTargets,2,6),'maxTargets requires SELECTED (2–6)');
+  if(a.targetMode==='SELF')assert(a.kind==='HEAL'||(a.kind==='STATUS'&&a.targetSide==='SELF'),'SELF requires self status or heal');
+  if(a.kind==='STATUS'&&a.targetSide==='SELF')assert(!a.targetMode||['SINGLE','SELF'].includes(a.targetMode),'Self status cannot target a group');
+  if(own(a,'requirements'))validateCondition(a.requirements);
+  if(own(a,'powerModifiers')){
+    assert(['DAMAGE','HEAL'].includes(a.kind)&&Array.isArray(a.powerModifiers)&&a.powerModifiers.length<=4,'Invalid power modifiers');
+    for(const m of a.powerModifiers){keys(m,['when','factor'],'power modifier');validateCondition(m.when);assert(validDecimal(m.factor)&&m.factor<=3,'Power modifier factor must be 0–3');}
+  }
   if(own(a,'description'))assert(typeof a.description==='string'&&a.description.length<=1000,'Ability description must be at most 1000 characters');
   if(own(a,'cooldown'))assert(int(a.cooldown,0,10),'Cooldown must be 0–10 rounds');
   if(own(a,'spell'))assert(typeof a.spell==='boolean','spell must be boolean');
   if(own(a,'thaw'))assert(typeof a.thaw==='boolean'&&a.kind==='DAMAGE','thaw is an explicit damaging-ability property');
   if(own(a,'effects')){
     assert(Array.isArray(a.effects)&&a.effects.length<=5,'Invalid effect list');
-    for(const e of a.effects)validateEffect(e,a.kind);
+    for(const e of a.effects){validateEffect(e,a.kind);if(e.operation==='DRAIN_MP')assert(a.kind==='DAMAGE'||(a.kind==='STATUS'&&a.targetSide==='ENEMY'),'Drain MP requires an enemy-targeted ability');}
   }
   if(a.kind==='STATUS'){
     assert(a.effects?.length>0&&['ALLY','ENEMY','SELF'].includes(a.targetSide)&&['MELEE','RANGED','MAGIC'].includes(a.range),'Invalid STATUS target or effects');
@@ -80,7 +146,8 @@ export function validateAbility(a) {
   }
 }
 function validateConfig(config) {
-  keys(config,['name','opening','formation','actors'],'encounter');
+  keys(config,['name','opening','formation','actors','combatSeed'],'encounter');
+  if(own(config,'combatSeed'))assert(typeof config.combatSeed==='string'&&config.combatSeed.length>=1&&config.combatSeed.length<=80,'Combat seed must be 1–80 characters');
   assert(label(config.name)&&OPENINGS.includes(config.opening)&&typeof config.formation==='boolean','Invalid encounter metadata');
   assert(config.formation||!['FLANKING','ENCIRCLED'].includes(config.opening),'Row-based opening requires formation');
   assert(Array.isArray(config.actors)&&config.actors.length>=2&&config.actors.length<=12,'Use 2–12 actors');
@@ -151,7 +218,7 @@ export function createBattle(config,control={}) {
   const warded=(a,id)=>a.statuses.some(e=>e.status==='WARD'&&e.blocks===id);
   const spell=b=>b.spell??(b.kind==='HEAL'||b.category==='MAGICAL');
   const snapshot=(a,e)=>{
-    const amount=own(e,'flat')?e.flat:floorProduct(effective(a,e.stat.toLowerCase()),e.coefficient);
+    const amount=own(e,'flat')?e.flat:floorProduct(e.stat==='MAX_HP'?a.maxHP:e.stat==='MAX_MP'?a.maxMP:effective(a,e.stat.toLowerCase()),e.coefficient);
     return Math.min(e.cap??Infinity,amount);
   };
   function remove(a,id,events,reason){
@@ -249,7 +316,7 @@ export function createBattle(config,control={}) {
       ...(full? {atk:a.atk,matk:a.matk,def:a.def,mdef:a.mdef,spd:a.spd,per:a.per,grd:a.grd,wis:a.wis,healBonus:a.healBonus,guardProficiency:a.guardProficiency,affinities:{...a.affinities},susceptibilities:{...a.susceptibilities},effectiveStats:Object.fromEntries(['atk','matk','def','spd'].map(k=>[k,effective(a,k)])),abilities:clone(a.abilities)}:{})
     }));
     const menu=next?legalMenu(next):{available:[],unavailable:[]};
-    return {sandbox:true,version:VERSION,encounter:c.name,round,opening:c.opening,openingActive:round===1,formation:c.formation,order:[...order],done:[...done],skipped:[...skipped],pending:[...pending],...(actors.some(a=>(a.roundActions??1)>1)?{turnSlots:order.map((id,i)=>({id,state:i===pendingSlots[0]?'NEXT':slotStates[i]}))}:{}),next:next?.id??null,nextController:next?controller(next):null,controlMode:policy.mode,controlledIds:[...policy.ids],delegatedActor,playerId:player.id,playerDown:player.hp===0,controlledAlive:actors.filter(a=>policy.ids.has(a.id)&&a.hp>0).map(a=>a.id),outcome,actions,actors:summaries,
+    return {sandbox:true,version:VERSION,encounter:c.name,...(c.combatSeed?{combatSeed:c.combatSeed}:{}),round,opening:c.opening,openingActive:round===1,formation:c.formation,order:[...order],done:[...done],skipped:[...skipped],pending:[...pending],...(actors.some(a=>(a.roundActions??1)>1)?{turnSlots:order.map((id,i)=>({id,state:i===pendingSlots[0]?'NEXT':slotStates[i]}))}:{}),next:next?.id??null,nextController:next?controller(next):null,controlMode:policy.mode,controlledIds:[...policy.ids],delegatedActor,playerId:player.id,playerDown:player.hp===0,controlledAlive:actors.filter(a=>policy.ids.has(a.id)&&a.hp>0).map(a=>a.id),outcome,actions,actors:summaries,
       nextAbilities:menu.available,unavailableAbilities:menu.unavailable,
       ledger:summaries.map(a=>a.id+' '+a.name+': '+a.hp+'/'+a.maxHP+' HP | '+a.mp+'/'+a.maxMP+' MP'+(a.hp===0?' | DOWN':a.defending?' | DEFENDING':'')+(c.formation?' | '+a.row:'')+' | '+a.controller+(a.statuses.length?' | '+a.statuses.map(e=>e.status+(e.blocks?'('+e.blocks+')':'')+(e.potency!==undefined?':'+e.potency:'')+(e.remaining!==undefined?' x'+e.remaining:e.expiresRound!==undefined?' until R'+e.expiresRound:'' )).join(', '):'')+(a.cooldowns?' | COOLDOWNS: '+Object.entries(a.cooldowns).map(([id,r])=>id+' ready R'+r).join(', '):'')).join('\n'),
       lastAction:lastAction?clone(lastAction):null};
@@ -260,7 +327,7 @@ export function createBattle(config,control={}) {
     if(round===1&&((c.opening==='FLANKING'&&source.side==='ALLY')||(c.opening==='ENCIRCLED'&&source.side==='ENEMY')))return false;
     return actors.some(x=>x.side===target.side&&x.row==='FRONT'&&x.hp>0);
   }
-  function validateChoice(source,abilityId,targetId) {
+  function validateSingle(source,abilityId,targetId) {
     const reject=(code,message)=>({code,message});
     if(abilityId==='defend')return targetId===source.id?null:reject('ILLEGAL_TARGET','Defend targets self.');
     if(abilityId==='reposition')return c.formation&&row(targetId)&&targetId!==source.row?null:reject('ILLEGAL_TARGET','Reposition requires the other row in a formation encounter.');
@@ -268,30 +335,58 @@ export function createBattle(config,control={}) {
     if(!b)return reject('UNKNOWN_ABILITY','Ability is not in this actor’s known list.');
     const target=byId(targetId);
     if(!target||target.hp===0)return reject('ILLEGAL_TARGET','Target must be a living combatant.');
+    if(b.targetMode==='SELF'&&target.id!==source.id)return reject('ILLEGAL_TARGET','Self target only.');
+    if(b.requirements&&!conditionMatches(b.requirements,source,target,round))return reject('REQUIREMENT','Ability conditions not met.');
     if(b.kind==='DAMAGE'&&target.side===source.side || b.kind==='HEAL'&&target.side!==source.side)return reject('ILLEGAL_TARGET','Damage requires an opponent; healing requires an ally.');
     if(b.kind==='STATUS'&&(b.targetSide==='SELF'?target.id!==source.id:b.targetSide==='ALLY'?target.side!==source.side:target.side===source.side))return reject('ILLEGAL_TARGET','Status ability target side restriction.');
     if(status(source,'SILENCE')&&spell(b))return reject('SILENCED','Cannot cast spells while silenced.');
-    if(b.effects?.some(e=>DENIAL.includes(e.status)&&susceptibility(recipient(source,target,e),e.status)==='RESISTANT'&&!warded(recipient(source,target,e),e.status)))return reject('UNDEFINED_RESISTANCE','Resistant turn denial requires an explicit encounter rule; no default stagger.');
+    if(b.effects?.some(e=>(e.operation??'APPLY_STATUS')==='APPLY_STATUS'&&DENIAL.includes(e.status)&&susceptibility(recipient(source,target,e),e.status)==='RESISTANT'&&!warded(recipient(source,target,e),e.status)))return reject('UNDEFINED_RESISTANCE','Resistant turn denial requires an explicit encounter rule; no default stagger.');
     if((b.kind==='DAMAGE'||b.kind==='STATUS')&&target.side!==source.side&&protectedRear(source,target,b))return reject('PROTECTED_REAR','Use a legal front target or ranged/magical ability.');
     if(readyRound(source,b.id)>round)return reject('COOLDOWN','Ability ready in round '+readyRound(source,b.id)+'.');
     if(source.mp<b.mpCost)return reject('INSUFFICIENT_MP','Action would exceed available MP.');
     return null;
   }
+  // Group tokens remain strings for old GM tool clients and journals.
+  // Stable roster ordering defines every selected-group token and resolution order.
+  function targetGroups(source,b){
+    const ids=actors.filter(t=>!validateSingle(source,b.id,t.id)).map(t=>t.id);
+    const mode=b.targetMode??'SINGLE',groups=Object.create(null);
+    if(mode==='ROW'){
+      if(c.formation)for(const r of ['FRONT','BACK']){const group=ids.filter(id=>byId(id).row===r);if(group.length)groups[r]=group;}
+    }else if(mode==='ALL'){if(ids.length)groups.ALL=ids;}
+    else if(mode==='SELECTED'){
+      const limit=b.maxTargets??2;
+      function visit(start,group){if(group.length)groups[group.join(',')]=group;if(group.length===limit)return;for(let i=start;i<ids.length;i++)visit(i+1,[...group,ids[i]]);}
+      visit(0,[]);
+    }else for(const id of ids)groups[id]=[id];
+    return groups;
+  }
+  function validateChoice(source,abilityId,targetId){
+    const b=source.abilities.find(x=>x.id===abilityId);
+    if(!b||!b.targetMode||['SINGLE','SELF'].includes(b.targetMode))return validateSingle(source,abilityId,targetId);
+    const groups=targetGroups(source,b);
+    if(typeof targetId==='string'&&own(groups,targetId))return null;
+    // Preserve actionable error diagnoses when no group is available.
+    if(status(source,'SILENCE')&&spell(b))return {code:'SILENCED',message:'Cannot cast spells while silenced.'};
+    if(readyRound(source,b.id)>round)return {code:'COOLDOWN',message:'Ability ready in round '+readyRound(source,b.id)+'.'};
+    if(source.mp<b.mpCost)return {code:'INSUFFICIENT_MP',message:'Action would exceed available MP.'};
+    return {code:'ILLEGAL_TARGET',message:'Choose an exact listed group token.'};
+  }
   function legalMenu(source) {
     const available=[],unavailable=[];
     for(const ability of source.abilities) {
-      const targets=actors.filter(t=>!validateChoice(source,ability.id,t.id)).map(t=>t.id);
+      const groups=targetGroups(source,ability),targets=(!ability.targetMode||['SINGLE','SELF'].includes(ability.targetMode))?actors.filter(t=>own(groups,t.id)).map(t=>t.id):Object.keys(groups);
       if(targets.length){
         const notes={};
-        for(const id of targets){
+        for(const id of new Set(Object.values(groups).flat())){
           const t=byId(id),info=[];
           if(ability.kind==='DAMAGE'){const a=passiveAffinity(t,ability);if(a.value!=='NEUTRAL')info.push(a.value);}
-          for(const e of ability.effects??[]){if(e.recipient==='SOURCE'&&t.id!==source.id)continue;const r=susceptibility(t,e.status);if(warded(t,e.status))info.push(e.status+':WARD');else if(DENIAL.includes(e.status)&&status(t,'RESOLVE'))info.push(e.status+':RESOLVE');else if(r!=='NORMAL')info.push(e.status+':'+r);}
+          for(const e of ability.effects??[]){if((e.operation??'APPLY_STATUS')!=='APPLY_STATUS')continue;if(e.recipient==='SOURCE'&&t.id!==source.id)continue;const r=susceptibility(t,e.status);if(warded(t,e.status))info.push(e.status+':WARD');else if(DENIAL.includes(e.status)&&status(t,'RESOLVE'))info.push(e.status+':RESOLVE');else if(r!=='NORMAL')info.push(e.status+':'+r);}
           if(info.length)notes[id]=info;
         }
-        available.push({...clone(ability),targets,...(Object.keys(notes).length?{targetNotes:notes}:{})});
+        available.push({...clone(ability),targets,...(ability.targetMode&& !['SINGLE','SELF'].includes(ability.targetMode)?{targetGroups:groups}:{}),...(Object.keys(notes).length?{targetNotes:notes}:{})});
       }
-      else unavailable.push({id:ability.id,reason:status(source,'SILENCE')&&spell(ability)?'SILENCED':readyRound(source,ability.id)>round?'COOLDOWN':source.mp<ability.mpCost?'INSUFFICIENT_MP':'NO_LEGAL_TARGET',...(readyRound(source,ability.id)>round?{readyRound:readyRound(source,ability.id)}:{})});
+      else unavailable.push({id:ability.id,reason:status(source,'SILENCE')&&spell(ability)?'SILENCED':readyRound(source,ability.id)>round?'COOLDOWN':source.mp<ability.mpCost?'INSUFFICIENT_MP':ability.requirements?'REQUIREMENT':'NO_LEGAL_TARGET',...(readyRound(source,ability.id)>round?{readyRound:readyRound(source,ability.id)}:{})});
     }
     available.push({id:'defend',name:'Defend',mpCost:0,targets:[source.id]});
     if(c.formation)available.push({id:'reposition',name:'Change row',mpCost:0,targets:[source.row==='FRONT'?'BACK':'FRONT']});
@@ -316,17 +411,58 @@ export function createBattle(config,control={}) {
     if(abilityId==='defend'){source.defending=true;result.defending=true;}
     else if(abilityId==='reposition'){result.rowBefore=source.row;source.row=targetId;result.rowAfter=source.row;}
     else {
-      source.mp-=b.mpCost;result.mpAfter=source.mp;result.hpBefore=target.hp;
+      const grouped=b.targetMode&& !['SINGLE','SELF'].includes(b.targetMode);
+      const targets=grouped?targetGroups(source,b)[targetId].map(byId):[target];
+      const preSource=clone(source),preTargets=targets.map(clone);
+      source.mp-=b.mpCost;result.mpAfter=source.mp;
       if(b.cooldown){const available=round+b.cooldown+1;cooldowns.get(source.id).set(b.id,available);result.cooldownReadyRound=available;}
+      const perTarget=[];
+      function performEffect(e,index,affected){
+        if(!affected.hp)return;
+        if(e.chance!==undefined){
+          const roll=effectRoll(c.combatSeed??'silvercore-default',actions,source.id,b.id,index,affected.id);
+          const success=roll<Math.round(e.chance*100);
+          result.events.push({type:'ROLL',actor:affected.id,effect:e.status??e.operation,chance:e.chance,roll:roll/100,success});
+          if(!success)return;
+        }
+        const op=e.operation??'APPLY_STATUS';
+        if(op==='APPLY_STATUS'){applyEffect(source,affected,e,result.events);return;}
+        if(op==='REMOVE_STATUS'){
+          const ids=e.statuses??(e.category==='POSITIVE'?POSITIVE:e.category==='NEGATIVE'?NEGATIVE:STATUS_IDS);
+          for(const id of ids)remove(affected,id,result.events,'REMOVED');
+          return;
+        }
+        const amount=snapshot(source,e);
+        if(op==='DRAIN_MP'){
+          if(affected.side===source.side)return;
+          const before=affected.mp,sourceBefore=source.mp;
+          affected.mp=Math.max(0,affected.mp-amount);source.mp=Math.min(source.maxMP,source.mp+before-affected.mp);
+          result.events.push({type:'RESOURCE',actor:affected.id,operation:op,resource:'MP',before,after:affected.mp,source:source.id,sourceBefore,sourceAfter:source.mp});
+        }else{
+          const field=op==='RESTORE_HP'?'hp':'mp',max=field==='hp'?'maxHP':'maxMP',before=affected[field];
+          affected[field]=Math.min(affected[max],before+amount);
+          result.events.push({type:'RESOURCE',actor:affected.id,operation:op,resource:field.toUpperCase(),before,after:affected[field]});
+        }
+      }
+      // Resolve all primary hits against locked targets before any group effects.
+      for(let j=0;j<targets.length;j++){
+        const target=targets[j],hitResult={hpBefore:target.hp,hits:[],events:result.events};
+        const mods=(b.powerModifiers??[]).filter(m=>conditionMatches(m.when,preSource,preTargets[j],round)).map(m=>m.factor);
+        if(mods.length)hitResult.powerFactors=mods;
       if(b.kind==='HEAL') {
         // Exact floor of (WIS*power + flat bonus) * proficiency.
         // WIS*power may have a fractional part; scale by 10,000 before addition.
         const scaledPower=Math.round(b.power*10000);
         const scaledBase=source.wis*scaledPower+source.healBonus*10000;
         const percent=Math.round(tier(b.proficiency)*100);
-        result.healing=Number(BigInt(scaledBase)*BigInt(percent)/1000000n);
-        target.hp=Math.min(target.maxHP,target.hp+result.healing);
-        result.effectiveHealing=target.hp-result.hpBefore;
+        // Modifiers scale the WIS term, not the flat healing bonus.
+        if(mods.length){
+          let numerator=BigInt(source.wis)*BigInt(scaledPower),denominator=10000n;
+          for(const m of mods){numerator*=BigInt(Math.round(m*10000));denominator*=10000n;}
+          hitResult.healing=Number((numerator+BigInt(source.healBonus)*denominator)*BigInt(percent)/(denominator*100n));
+        }else hitResult.healing=Number(BigInt(scaledBase)*BigInt(percent)/1000000n);
+        target.hp=Math.min(target.maxHP,target.hp+hitResult.healing);
+        hitResult.effectiveHealing=target.hp-hitResult.hpBefore;
       } else if(b.kind==='DAMAGE') {
         const a=passiveAffinity(target,b);
         const proficiency=tier(b.proficiency);
@@ -334,7 +470,7 @@ export function createBattle(config,control={}) {
         for(let i=0;i<b.hits&&target.hp>0;i++) {
           const attackStat=effective(source,b.category==='PHYSICAL'?'atk':'matk');
           const defenseStat=effective(target,b.category==='PHYSICAL'?'def':'mdef');
-          const raw=floorProduct(attackStat,b.power);
+          const raw=floorProduct(attackStat,b.power,...mods);
           const net=Math.max(0,raw-defenseStat);
           const outgoing=b.category==='PHYSICAL'?factor(source,'BLIND'):1;
           const incoming=a.value==='ABSORB'?1:factor(target,b.category==='PHYSICAL'?'PROTECT':'SHELL');
@@ -352,20 +488,34 @@ export function createBattle(config,control={}) {
             hit.afterDefend=reduced;hit.guard=guard;hit.outgoing=outgoing;hit.incoming=incoming;
             const barrier=status(target,'BARRIER');
             const absorbed=barrier?Math.min(barrier.potency,reduced-guard):0;
-            if(barrier){barrier.potency-=absorbed;if(barrier.potency===0)remove(target,'BARRIER',result.events,'DEPLETED');}
+            if(barrier){barrier.potency-=absorbed;if(barrier.potency===0)remove(target,'BARRIER',hitResult.events,'DEPLETED');}
             hit.barrier=absorbed;hit.damage=Math.max(0,reduced-guard-absorbed);
             target.hp=Math.max(0,target.hp-hit.damage);hit.effectiveDamage=before-target.hp;
-            if(hit.effectiveDamage>0)remove(target,'SLEEP',result.events,'HP_DAMAGE');
+            if(hit.effectiveDamage>0)remove(target,'SLEEP',hitResult.events,'HP_DAMAGE');
           }
-          hit.hpAfter=target.hp;result.hits.push(hit);
+          hit.hpAfter=target.hp;hitResult.hits.push(hit);
         }
-        result.damage=result.hits.reduce((n,h)=>n+h.damage,0);
-        result.effectiveDamage=result.hits.reduce((n,h)=>n+(h.effectiveDamage??0),0);
+        hitResult.damage=hitResult.hits.reduce((n,h)=>n+h.damage,0);
+        hitResult.effectiveDamage=hitResult.hits.reduce((n,h)=>n+(h.effectiveDamage??0),0);
       }
-      if(b.thaw&&target.hp>0&&(result.effectiveDamage??0)>0)remove(target,'FREEZE',result.events,'THAW');
-      for(const e of b.effects??[]){const affected=recipient(source,target,e);if(affected.hp>0&&(e.condition==='ON_USE'||(result.effectiveDamage??0)>0))applyEffect(source,affected,e,result.events);}
-      if(target.hp===0)target.statuses=[];
-      result.hpAfter=target.hp;result.defeated=target.hp===0;
+      if(b.thaw&&target.hp>0&&(hitResult.effectiveDamage??0)>0)remove(target,'FREEZE',hitResult.events,'THAW');
+
+        hitResult.hpAfter=target.hp;hitResult.defeated=target.hp===0;perTarget.push(hitResult);
+      }
+      // SOURCE effects happen at most once per cast; TARGET effects once per
+      // eligible target. Conditions use the pre-cast snapshot, ON_DAMAGE uses actual HP loss.
+      for(const [index,e] of (b.effects??[]).entries()){
+        const matches=j=>(e.condition==='ON_USE'||(perTarget[j].effectiveDamage??0)>0)&&conditionMatches(e.when,preSource,preTargets[j],round);
+        if(e.recipient==='SOURCE'){if(targets.some((_,j)=>matches(j)))performEffect(e,index,source);}
+        else for(let j=0;j<targets.length;j++)if(matches(j))performEffect(e,index,targets[j]);
+      }
+      for(let j=0;j<targets.length;j++){const t=targets[j],r=perTarget[j];if(t.hp===0)t.statuses=[];r.hpAfter=t.hp;r.defeated=t.hp===0;delete r.events;}
+      if(grouped){
+        result.targetResults=perTarget.map((r,j)=>({target:targets[j].id,...r}));
+        for(const k of ['damage','effectiveDamage','healing','effectiveHealing'])if(perTarget.some(r=>r[k]!==undefined))result[k]=perTarget.reduce((n,r)=>n+(r[k]??0),0);
+        result.hits=perTarget.flatMap((r,j)=>r.hits.map(h=>({...h,target:targets[j].id})));
+      }else Object.assign(result,perTarget[0]);
+      result.mpAfter=source.mp;
     }
     remove(source,'RESOLVE',result.events,'ACTION_COMPLETED');
     done.push(pending.shift());slotStates[pendingSlots.shift()]='DONE';

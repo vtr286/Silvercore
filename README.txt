@@ -1,71 +1,193 @@
-SILVERCORE 0.6.0-alpha.1 — EXPERIMENTAL ABILITY LAB
+SILVERCORE 0.6.0-alpha.3 — GRAPHITE INTERFACE / STUDIO
 ===================================================
-This is an isolated prototype based on 0.5.2, not the finished 0.6.0.
-Use a disposable sandbox chat and back up your current extension.
-Do not install both versions simultaneously (identical tool names).
-Install by replacing the existing SilverCore extension files in your
-test repository/installation; reload and check the version. Keep 0.5.2
-for your normal sessions. Do not downgrade a prototype encounter with
-new ability fields; retain its export and use a fresh chat after rollback.
-No live campaign or tracker integration.
+Sandbox-only interface release. Replace the existing SilverCore
+extension directory with this package's SilverCore directory, refresh
+SillyTavern, and verify 0.6.0-alpha.3 via SilverCoreState DEBUG or
+the extension version. Back up the previous release and chat saves.
+Do not enable two versions at once. No campaign tracker writes.
 
-PROTOTYPE WORKFLOW
-1. Open a disposable chat, SilverCore > New encounter; Load STATUS.
-2. Open an actor card (e.g. V, Mage, Healer).
-3. Select Library ability from the dropdown, then Add library ability.
-   The 12 built-in examples have descriptions, legal mechanics and
-   baseline values; the copy in the actor can be edited freely.
-   The current prototype still uses single-target combat actions only.
-4. Save an ability to a named library: open Ability lab, enter a unique
-   Ability library name, then open an actor ability and select Save
-   ability to library. Character proficiency is stripped to zero in
-   reusable definitions. Each actor chooses its own proficiency.
-5. The Ability lab also has a JSON textarea. Load, copy or paste JSON,
-   validate and use it in the current draft or explicitly save it to
-   the named local library. Libraries are browser-local, at most
-   150 definitions / 180 KB. Copy JSON to transfer between devices.
-   The "Copy built-in definitions into JSON" button replaces draft text
-   only; validate/use or save afterward. Edits do not change copies
-   already assigned to actors or previously saved encounters.
-6. Validate draft, Start encounter. Use normal panel/GM workflow.
-   All abilities are explicit snapshots in the journal's setup config.
-   Existing 0.5.2 encounters are unaffected.
+WHAT CHANGED
+* Charcoal and silver interface with champagne accents, green HP and
+  muted plum MP. Existing drag/resize/reset preferences still work.
+* Battle tab: battlefield first, action menu second; wide panels show
+  both side by side. Selected targets are highlighted on the roster.
+  Log and Saves have dedicated tabs. Party Abilities remains read-only.
+* New encounter opens SilverCore Studio. Encounter = setup/generator;
+  Party / Enemies = character editing; Abilities = reusable library;
+  Bestiary = named/lorebook enemies and saved templates; JSON = transfer.
+  Named inputs are used the next time Generate enemy draft is pressed.
+* Abilities > Design new ability opens a graphical editor. Configure
+  targeting, hit count, conditions, modifiers, effects, probabilities,
+  cooldowns, resource effects and cleansing. The live preview validates
+  using the same engine as battle. Apply adds a copy to the draft
+  library. Use a unique ID and Save current library with a named scope
+  to persist it locally; merely applying does not save the library.
+* Assign it: Party or Enemies > expand actor > Library ability > select
+  the new template > Add library ability. Expand an existing ability
+  and select Edit ability visually to edit that actor's independent copy.
+  Advanced JSON remains available; Cancel design discards only designer
+  edits. Cancel in the Studio discards the encounter draft.
+* Validate draft then Start encounter. Starting a new encounter while
+  another exists requires confirmation; the old combat checkpoints are
+  replaced, but chat messages remain. Use disposable chats for tests.
 
-NEW OPTIONAL ABILITY FIELDS
-description: plain text, at most 1000 characters; no execution.
-cooldown: integer 0–10. If used in round R with cooldown N > 0,
-  next use is R+N+1. The casting round and N full subsequent rounds
-  are blocked, including extra enemy slots; rejected attempts cost
-  nothing. Skipped turns don't pause the clock; it is round-based.
-  Read state, inspector, compact results and combat log show readiness.
-effects[].recipient: TARGET (default, old behavior) or SOURCE.
-  SOURCE refers to the casting actor. ON_DAMAGE requires actual HP
-  damage from the primary attack, even if the primary target dies.
-  ON_USE applies regardless of damage to its living recipient.
-  Old stored definitions lacking these fields retain exact mechanics.
-  No scripts, arbitrary formula evaluation, randomness or unbounded
-  custom effects. All definitions go through the engine validator.
+TEST SUGGESTION
+1. Studio > Abilities > Design new ability. Name it Winter Verdict,
+   MP 7, type Damage, Magical, Ice, Magic range, no weapon form,
+   power 0.8, all legal targets, cooldown 1. Add a Slow effect lasting
+   2 rounds, trigger On HP damage, chance 50. Apply.
+2. Party > Mage > Library ability > Winter Verdict > Add library
+   ability. Validate draft and Start encounter. Test a GM handoff,
+   cast the spell and check individual targets and rolls in Log.
+3. Create a checkpoint in Saves, play a turn, restore, and replay.
+   Refresh the page in the same disposable chat and check the ledger.
+4. Resize wide/narrow, inspect another party member during a GM turn,
+   and confirm that browsing or canceling the designer spends no MP.
 
-EXAMPLE: Bastion Bash (physical melee, 5 MP, 0.9 ATK power)
-  STUN x1 on target + barrier on caster (floor(ATK*0.25)),
-  both on damage; cooldown 1 full subsequent round.
-  This is a sample, not a balance commitment for a real campaign.
-EXAMPLE: Glacial Prison (magic ice, 6 MP, 0.8 MATK power)
-  FREEZE x1 on damage, cooldown 2 full subsequent rounds.
-EXAMPLE: Restoring Gleam (heal, 6 MP, 0.8 WIS)
-  Heals living ally, then applies REGEN x2 (floor(WIS*0.15)).
+COMPATIBILITY
+Engine and persistence schema unchanged (except displayed version).
+All 92 automated tests passed, including 20 built-in ability round
+trips and graphical-draft integration with the mock SillyTavern UI.
+Four supplied chat journals (85 committed entries) replayed exactly
+against alpha.2, ignoring only displayed version. A real browser /
+live SillyTavern visual smoke test remains to be done.
+No new mechanics, GM-assisted ability creation or scripted boss phases
+in this release. Alpha.2 feature documentation follows for reference;
+some navigation and button names in older instructions have changed.
 
-NOT IMPLEMENTED IN THIS PROTOTYPE
-AoE / rows / multi-target, revival, cleanse, dispel, conditional effect
-chains, resource pools beyond MP, charge-up/channeling, reactions,
-passives, chance-based effects, class progression and lorebook syncing.
-They need design decisions and regression tests before full 0.6.0.
-Ability templates do not yet replace the generator's species pools.
+SILVERCORE 0.6.0-alpha.2 — ADVANCED ABILITY LAB
+===================================================
+Experimental sandbox release; not the finished 0.6.0. Back up the
+previous extension and chat saves. Replace the existing SilverCore
+extension directory with this package's SilverCore directory, refresh
+SillyTavern, and verify 0.6.0-alpha.2 using SilverCoreState DEBUG or
+the extension version. Do not keep two SilverCore versions enabled.
+Use disposable chats. Never downgrade a save containing alpha.2 fields.
+No campaign tracker writes or live integration.
 
-Tests: node --test *.mjs (78 tests, including catalogue, local isolation,
-cooldown rejection/replay, caster effects, multi-slot and mocked panel).
-Tested actual historical Thorn Heart journal: same ledger except version.
+QUICK TEST
+1. New disposable chat > SilverCore > New encounter > Load STATUS.
+2. Open Mage. From Library ability select Chain Lightning, Add library
+   ability. Repeat for Frost Nova. On V add Second Wind, Crescent Sweep,
+   Executioner's Edge. On Healer add Purifying Light and Nullification.
+   Mana Siphon can be added to any suitable caster.
+3. Optionally enter Combat seed in the encounter editor (1–80 chars).
+   Blank uses fixed "silvercore-default". Same setup, seed and committed
+   action sequence reproduce rolls exactly; edit seed for variation.
+   This is independent of the encounter generator seed.
+4. Validate draft, Start encounter, prepare GM handoff, send it in chat.
+5. On Mage's turn select Chain Lightning, click two or three enemy
+   buttons, then Execute. Toggle targets off before confirmation if
+   needed. One action and one MP payment; the log names all recipients.
+   Frost Nova automatically offers ALL. Try Crescent Sweep against a
+   protected FRONT row, then against an exposed BACK row.
+6. Read the log for individual damage, seeded PASS/MISS and resource
+   changes. Seal Magic, poison etc. remain part of the old mechanics.
+   Second Wind is unavailable above 60% HP; try it at or below 60%.
+7. Checkpoint before a random effect and restore to repeat the exact
+   same action and roll. Refresh in the same chat and use the panel.
+8. Ability Lab > Copy built-in definitions into JSON (20 examples).
+   Validate/use or save by explicit library name. Copies assigned to
+   actors remain independent. Export by copying JSON; import by pasting
+   JSON. Libraries remain browser-local, up to 150 definitions / 180 KB.
 
+ABILITY DATA CONTRACT (OPTIONAL FIELDS; LEGACY DEFAULTS UNCHANGED)
+targetMode: SINGLE (default), SELECTED, ROW, ALL, SELF.
+maxTargets: 2–6 only with SELECTED (default 2); select 1 to that many.
+Target side is determined by DAMAGE (opponents), HEAL (allies),
+or STATUS targetSide (ALLY, ENEMY, SELF). SELF mode is legal for
+HEAL or self STATUS only. ROW uses current FRONT/BACK formation;
+unavailable when formation is off. ALL/ROW/SELECTED include only
+living legal targets, excluding protected rear from hostile melee,
+targets that fail requirements, etc. No revival. All target IDs are
+locked at cast start. Same cast resolves normal primary damage/healing
+for all targets before effects; no retarget after defeat.
+The GM tool still takes one string target, copied exactly from targets.
+Example tokens: E1; E1,E2; FRONT; ALL. targetGroups maps tokens to
+recipient IDs. Selected IDs appear in roster order, not click order.
+MP/cooldown and initiative slot are committed once per cast. Per-target
+damage/healing and defeat state are reported in targetResults.
+
+chance: optional effect chance, 0–100 percent, up to 2 decimal places.
+Omitted means deterministic. Explicit 0 and 100 record a roll and
+always fail/pass, respectively. Rolls use combatSeed, committed action
+index, source, ability ID, effect index, recipient ID. No draws on
+inspection or failed calls. Effect is rolled only for eligible living
+recipient after trigger/condition; a successful roll may still be
+blocked by immunity, ward or Resolve. TARGET effects roll once per
+recipient, SOURCE effects once per cast if any target qualifies.
+Multi-hit effects still trigger once per recipient, not per hit.
+A probability is a seeded pseudo-random sample, not a balance guarantee.
+
+requirements: optional condition tree evaluated at action selection.
+A target failing a requirement is not selectable (including group mode).
+effects[].when: optional condition evaluated against pre-cast HP/MP/
+statuses; ON_DAMAGE separately checks actual HP lost in primary hits.
+powerModifiers: optional array (max 4) of {when: condition, factor: 0–3}.
+Matching factors multiply primary power before defense; for HEAL they
+scale the WIS term, not flat healing bonus. Conditions are pre-cast
+snapshots per target; later damage/status/MP costs do not change them.
+
+Condition grammar (no scripts or arbitrary calculations):
+  {"subject":"SOURCE","metric":"HP_PERCENT","op":"LTE","value":60}
+  {"subject":"TARGET","metric":"MP_PERCENT","op":"GT","value":0}
+  {"subject":"TARGET","metric":"STATUS","status":"BURN"}
+  {"subject":"SOURCE","metric":"ROUND","op":"GTE","value":3}
+  {"all":[condition,condition]} / {"any":[condition,condition]}
+  {"not":condition}
+Subjects SOURCE or TARGET. HP/MP percentages 0–100; MP-less actor = 0%.
+Numeric operators LT/LTE/EQ/GTE/GT; ROUND uses integer 1–1,000,000.
+Groups 1–8 children; maximum depth 4 and 32 nodes per condition.
+See built-in Executioner's Edge and Second Wind for examples.
+
+effects: up to 5 entries. condition ON_USE / ON_DAMAGE (damage only;
+requires actual HP lost). recipient TARGET (default) or SOURCE.
+operation: APPLY_STATUS by default. Existing status schema unchanged:
+status, duration; potency flat OR stat/coefficient when applicable.
+New operations:
+  {"operation":"REMOVE_STATUS","condition":"ON_USE","statuses":["POISON","BURN"]}
+  {"operation":"REMOVE_STATUS","condition":"ON_USE","category":"NEGATIVE"}
+  {"operation":"REMOVE_STATUS","condition":"ON_USE","category":"POSITIVE"}
+  {"operation":"REMOVE_STATUS","condition":"ON_USE","category":"ALL"}
+Exactly one of statuses or category. POSITIVE: regen, protect, shell,
+haste, might, empower, ward, barrier. NEGATIVE: remaining listed
+debuffs. ALL: both groups, not internal RESOLVE or Defend.
+Removing a status is not damage, not blocked by wards, and is logged.
+  {"operation":"RESTORE_HP","condition":"ON_USE","stat":"MAX_HP","coefficient":0.2}
+  {"operation":"RESTORE_MP","condition":"ON_USE","flat":8}
+  {"operation":"DRAIN_MP","condition":"ON_DAMAGE","flat":5}
+Resource amount: flat OR stat/coefficient; stats ATK, MATK, WIS,
+MAX_HP, MAX_MP from the caster (effective ATK/MATK), optional cap.
+Restoration capped to recipient's maximum. DRAIN_MP: opponent only,
+living target, drains up to current MP and restores actual drain to
+caster capped at max MP. Resource effects never revive. Restoration
+and transfer are recorded with before/after in RESOURCE events.
+No new resource pools; MP still pays for abilities.
+
+Previous alpha.1 optional fields remain: description plain text
+<=1000 chars, cooldown integer 0–10 (N full subsequent rounds,
+ready R+N+1; zero unrestricted), recipient SOURCE/TARGET.
+Per-cast source effects execute once even if multiple victims qualify;
+can apply if the last enemy dies, before combat cleanup. No effect
+on dead recipients. Same legacy definitions preserve their results.
+
+20 BUILT-IN ABILITIES
+Previous 12: Bracing Cut, Bastion Bash, Twin Fang, Pinning Bolt,
+Sundering Hammer, Glacial Prison, Cinder Brand, Storm Focus, Dawn Ray,
+Restoring Gleam, Sanctuary, Battle Rhythm.
+New 8: Crescent Sweep (row), Purifying Light (heal + named cleanse),
+Executioner's Edge (conditional power), Chain Lightning (selected),
+Second Wind (conditional self recovery), Mana Siphon (MP transfer),
+Frost Nova (all + seeded chance), Nullification (positive dispel).
+
+Scope limitations: sample abilities are not balanced campaign spells;
+probes score group recipients heuristically (not probabilities or
+precise predictions for conditional effects). Actor editor exposes target
+mode and JSON conditions; full graphical effect editor is for alpha.3.
+No revival, summons, phases, channeling, reactions, passives,
+stamina, progression, or lorebook/campaign syncing. Species ability
+pools are unchanged. Final local victory may still need narration.
+Test the actual SillyTavern installation on a disposable chat.
 
 ----- Historical 0.5.2 manual below (superseded where conflicting) -----
 

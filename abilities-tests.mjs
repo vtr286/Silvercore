@@ -10,7 +10,7 @@ const fixture=()=>{const c=getScenario('STATUS');c.actors=c.actors.filter(a=>['V
 const control={mode:'FULL_PARTY',companionIds:[]};
 const act=(b,ability,target)=>{const s=b.state();return b.act({round:s.round,actor:s.next,ability,target})};
 test('catalogue validates, snapshot copies are independent, proficiency belongs to actor',()=>{
- const list=builtInAbilities();assert.equal(list.length,12);assert.equal(new Set(list.map(a=>a.id)).size,12);
+ const list=builtInAbilities();assert.equal(list.length,20);assert.equal(new Set(list.map(a=>a.id)).size,20);
  const template=get('bastion_bash'),actor=instantiateAbility(template,75);
  actor.effects[0].duration=3;assert.equal(template.effects[0].duration,1);assert.equal(actor.proficiency,75);assert.equal(template.proficiency,0);
  assert.throws(()=>verifyTemplate({...template,cooldown:-1}));assert.throws(()=>verifyTemplate({...template,cooldown:11}));assert.throws(()=>verifyTemplate({...template,effects:[{status:'STUN',duration:1,condition:'ON_DAMAGE',recipient:'OTHER'}]}));
@@ -54,8 +54,9 @@ test('cooldown stops multi-slot spam within same round; MP not spent on rejectio
 test('all prototype abilities execute legally and expose description',()=>{
  for(const a of builtInAbilities()){
   const c=fixture();c.actors[0].abilities=[a];c.actors[0].matk=35;c.actors[0].wis=24;
+  if(a.id==='second_wind')c.actors[0].hp=100;
   const b=createBattle(c,control),s=b.state();
   const choice=s.nextAbilities.find(x=>x.id===a.id);assert.ok(choice,a.id);
-  const r=act(b,a.id,choice.targets[0]);assert.ok(r.ok,a.id);assert.equal(r.result.mpAfter,100-a.mpCost);
+  const r=act(b,a.id,choice.targets[0]);assert.ok(r.ok,a.id);assert.equal(r.result.mpAfter,a.id==='mana_siphon'?100:100-a.mpCost);
  }
 });

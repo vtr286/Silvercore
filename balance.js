@@ -9,7 +9,9 @@ export function probeEncounter(config,limit=96){
   let s=b.state(true),turns=0,enemyActions=0,enemyDamage=0;
   while(!s.outcome&&turns<limit){
    const source=s.actors.find(a=>a.id===s.next),ally=source.side==='ALLY',choices=[];
-   for(const action of s.nextAbilities)for(const id of action.targets){
+   for(const action of s.nextAbilities)for(const token of action.targets){
+    const members=action.targetGroups?.[token]??[token];let total=0,valid=0;
+    for(const id of members){
     const t=s.actors.find(a=>a.id===id);if(!t)continue;
     let score=-5;
     if(action.kind==='DAMAGE'){
@@ -38,7 +40,17 @@ export function probeEncounter(config,limit=96){
      }
     }
     if(action.id==='defend')score=-3;
-    choices.push({action,id,score});
+    for(const e of action.effects??[]){
+      const affected=e.recipient==='SOURCE'?source:t,op=e.operation;
+      if(e.recipient==='SOURCE'&&id!==members[0])continue;
+      if(op==='REMOVE_STATUS'&&affected.statuses.length)score+=4;
+      if(op==='RESTORE_HP')score+=Math.min(15,affected.maxHP-affected.hp);
+      if(op==='RESTORE_MP')score+=Math.min(8,affected.maxMP-affected.mp);
+      if(op==='DRAIN_MP')score+=Math.min(5,t.mp);
+    }
+    total+=score;valid++;
+    }
+    if(valid)choices.push({action,id:token,score:total+(valid-1)*action.mpCost*.8});
    }
    choices.sort((a,b)=>b.score-a.score);const best=choices[0];
    if(!best)break;

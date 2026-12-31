@@ -20,8 +20,8 @@ function meter(label,value,max,kind){
   bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(max||1));bar.setAttribute('aria-valuenow',String(value));
   const fill=el('div','sc-fill '+kind);fill.style.width=(max?Math.min(100,Math.max(0,value/max*100)):0)+'%';bar.append(fill);outer.append(bar);return outer;
 }
-function actorCard(a,s,info,inspect){
-  const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':''));
+function actorCard(a,s,info,inspect,legal=false,chosen=false){
+  const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':'')+(legal?' sc-legal':'')+(chosen?' sc-chosen':''));
   const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
   const meta=el('div','sc-unit-meta');meta.append(el('span','',(s.formation?a.row:'')+(a.rank&&a.rank!=='NORMAL'?' · '+a.rank:'')+((a.roundActions??1)>1?' · '+a.roundActions+' slots/R':'')) ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);if(a.identity)card.append(el('div','sc-hint',a.identity.species+' · '+a.identity.family+' · '+a.identity.role+' · Lv '+a.identity.level));
   card.append(meter('HP',a.hp,a.maxHP,a.hp/a.maxHP<=.25?'sc-low':'sc-hp'));
@@ -41,7 +41,7 @@ function actorCard(a,s,info,inspect){
 function logText(entry,s){
   const r=entry.result;
   if(entry.kind==='DELEGATE')return 'R'+entry.round+' · '+nameOf(s,entry.actor)+' delegated to GM';
-  const t=r.target===r.actor?'':r.rowAfter?' → '+r.rowAfter:' → '+nameOf(s,r.target);
+  const t=r.targetResults?' → '+r.targetResults.map(t=>nameOf(s,t.target)).join(', '):r.target===r.actor?'':r.rowAfter?' → '+r.rowAfter:' → '+nameOf(s,r.target);
   const impact=r.healing!==undefined?' · +'+r.effectiveHealing+' HP':r.damage!==undefined?' · '+r.damage+' dmg'+(r.effectiveDamage!==r.damage?' ('+r.effectiveDamage+' HP lost)':''):'';
   return 'R'+r.round+' · '+nameOf(s,r.actor)+' · '+entry.abilityName+t+impact+(r.mpAfter!==undefined?' · '+r.mpAfter+' MP':'')+(r.cooldownReadyRound?' · Ready R'+r.cooldownReadyRound:'');
 }
@@ -136,7 +136,7 @@ export function installPanel(bridge){
   const panel=el('section','sc-panel');panel.setAttribute('aria-label','SilverCore combat');panel.hidden=true;
   root.append(launcher,panel);document.body.append(root);
   const layout=attachLayout(root,panel);
-  let editing=null;
+  let editing=null,viewTab='Battle';
   let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true,saveOpen=false;
   const help=el('section','sc-help-popup');help.hidden=true;help.setAttribute('role','dialog');help.setAttribute('aria-label','SilverCore information');root.append(help);
   const inspector=el('section','sc-inspector');inspector.hidden=true;inspector.setAttribute('role','dialog');inspector.setAttribute('aria-label','Party ability inspection');root.append(inspector);
@@ -181,8 +181,8 @@ export function installPanel(bridge){
   function edit(origin){
     if(!origin||origin.busy||!origin.ready||origin.error)return;
     editing=origin;open=true;closeHelp();closeInspector();root.hidden=false;launcher.hidden=true;panel.hidden=false;layout.show(true);
-    panel.replaceChildren();
-    const h=el('header','sc-header'),heading=el('div','sc-drag-heading','New encounter');heading.tabIndex=0;
+    panel.className='sc-panel sc-studio-window';panel.replaceChildren();
+    const h=el('header','sc-header'),heading=el('div','sc-drag-heading');heading.append(el('h2','sc-title','SilverCore Studio'),el('p','sc-subtitle','New encounter · Draft'));heading.tabIndex=0;
     h.append(heading,button('Cancel','sc-quiet',()=>{editing=null;lastStamp='';render(true)}));layout.header(h,heading);panel.append(h);
     const body=el('div','sc-editor');panel.append(body);
     createEditor(body,origin,{start:bridge.start,done:()=>{editing=null;lastStamp='';open=true;render(true)}});
@@ -198,7 +198,7 @@ export function installPanel(bridge){
     }
     const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote}=view;
     const cursor={key,revision,round:s.round,actions:s.actions,next:s.next,controller:s.nextController};
-    if(lastKey!==key){closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
+    if(lastKey!==key){viewTab='Battle';closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
     const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus]);
     if(!force&&stamp===lastStamp)return;
     const token=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,revision]);
@@ -210,7 +210,7 @@ export function installPanel(bridge){
     launcher.hidden=open;launcher.setAttribute('aria-expanded',String(open));panel.hidden=!open;layout.show(open);
     if(!open){closeHelp();closeInspector();return;}
     closeHelp();
-    const scroll=panel.scrollTop;panel.replaceChildren();
+    const scroll=panel.scrollTop;panel.className='sc-panel';panel.replaceChildren();
     const header=el('header','sc-header');
     const heading=el('div','sc-drag-heading');heading.tabIndex=0;heading.setAttribute('aria-label','Move combat panel with arrow keys');heading.title='Drag to move, or use arrow keys';heading.append(el('h2','sc-title','SilverCore'),el('p','sc-subtitle','Sandbox · '+s.encounter));
     const close=button('Minimize','sc-quiet',()=>{open=false;render(true);});close.setAttribute('aria-label','Minimize combat panel');
@@ -238,8 +238,14 @@ export function installPanel(bridge){
     const local=el('span','sc-local','Local · no model calls');settings.append(local);panel.append(settings);
     if(saveStatus)panel.append(el('p','sc-save-state',saveStatus));
     if(timelineNote)panel.append(el('p','sc-notice',timelineNote));
+    const nav=el('nav','sc-nav');nav.setAttribute('aria-label','Combat sections');
+    for(const [tab,label] of [['Battle','Battle'],['Log','Log · '+entries.length],['Saves','Saves · '+checkpoints.length]]){
+      const b=button(label,'sc-tab',()=>{viewTab=tab;panel.scrollTop=0;render(true)});b.setAttribute('aria-pressed',String(viewTab===tab));nav.append(b);
+    }
+    panel.append(nav);
+    if(notice){const n=el('p','sc-notice',notice);n.setAttribute('role','status');panel.append(n);}
+    const combat=el('div','sc-combat-grid');combat.hidden=viewTab!=='Battle';
     const actions=el('section','sc-actions');actions.setAttribute('aria-label','Combat actions');
-    if(notice){const n=el('p','sc-notice',notice);n.setAttribute('role','status');actions.append(n);}
     if(s.outcome){
       actions.append(el('p','sc-hint','Encounter complete. Open a new disposable chat to start another sandbox.'));
     }else if(!ready||busy){
@@ -254,15 +260,30 @@ export function installPanel(bridge){
       }
       actions.append(grid);
       const cooling=s.unavailableAbilities.filter(x=>x.reason==='COOLDOWN');
+      const unmet=s.unavailableAbilities.filter(x=>x.reason==='REQUIREMENT');if(unmet.length){const actor=s.actors.find(a=>a.id===s.next);actions.append(el('p','sc-hint','Requirements not met: '+unmet.map(x=>actor.abilities?.find(b=>b.id===x.id)?.name??x.id).join(' · ')));}
       if(cooling.length){const actor=s.actors.find(a=>a.id===s.next);actions.append(el('p','sc-hint','Cooling down: '+cooling.map(x=>(actor.abilities?.find(b=>b.id===x.id)?.name??x.id)+' (ready R'+x.readyRound+')').join(' · ')));}
       const ability=s.nextAbilities.find(b=>b.id===selected);
       if(ability){
-        actions.append(el('h3','sc-section-title','Choose a target'));
+        actions.append(el('h3','sc-section-title',ability.targetMode==='SELECTED'?'Choose up to '+(ability.maxTargets??2)+' targets':ability.targetMode==='ROW'?'Choose a row':ability.targetMode==='ALL'?'Confirm all targets':'Choose a target'));
         const grid=el('div','sc-target-grid');
-        for(const id of ability.targets){
-          const item=button(nameOf(s,id),'sc-target'+(target===id?' sc-selected':''),()=>{target=id;notice='';render(true);});
-          const notes=ability.targetNotes?.[id];if(notes?.length)item.append(el('small','',notes.join(' · ')));
-          item.setAttribute('aria-pressed',String(target===id));if(notes?.length){const explanation=notes.map(noteHelp).join('\n');item.title=explanation;const wrap=el('div','sc-choice');wrap.append(item,info(nameOf(s,id),explanation));grid.append(wrap);}else grid.append(item);
+        const selectedMode=ability.targetMode==='SELECTED';
+        const chosen=ability.targetGroups?.[target]??[];
+        const ids=selectedMode?[...new Set(Object.values(ability.targetGroups).flat())]:ability.targets;
+        for(const id of ids){
+          const group=selectedMode?[id]:ability.targetGroups?.[id]??[id];
+          const isSelected=selectedMode?chosen.includes(id):target===id;
+          const label=selectedMode?nameOf(s,id):ability.targetGroups?(ability.targetMode==='ROW'?id+' · ':ability.targetMode==='ALL'?'All · ':'')+group.map(x=>nameOf(s,x)).join(', '):nameOf(s,id);
+          const item=button(label,'sc-target'+(isSelected?' sc-selected':''),()=>{
+            if(selectedMode){
+              const set=new Set(chosen);if(set.has(id))set.delete(id);else set.add(id);
+              if(!set.size)target=null;
+              else {const token=ability.targets.find(k=>ability.targetGroups[k].length===set.size&&ability.targetGroups[k].every(x=>set.has(x)));if(!token){notice='Select up to '+(ability.maxTargets??2)+' targets.';render(true);return;}target=token;}
+            }else target=id;
+            notice='';render(true);
+          });
+          const notes=group.flatMap(x=>(ability.targetNotes?.[x]??[]).map(n=>group.length>1?nameOf(s,x)+': '+n:n));
+          if(notes.length)item.append(el('small','',notes.join(' · ')));
+          item.setAttribute('aria-pressed',String(isSelected));if(notes.length){const explanation=notes.map(noteHelp).join('\n');item.title=explanation;const wrap=el('div','sc-choice');wrap.append(item,info(label,explanation));grid.append(wrap);}else grid.append(item);
         }
         actions.append(grid);
         const confirm=button('Execute '+ability.name,'sc-primary',()=>{
@@ -286,26 +307,32 @@ export function installPanel(bridge){
       });actions.append(handoff);
       if(syncRequired)actions.append(el('p','sc-hint','Local actions have committed. Handoff includes the authoritative update.'));
     }
-    panel.append(actions);
-    const roster=el('details','sc-details');roster.open=rosterOpen;roster.addEventListener('toggle',()=>{rosterOpen=roster.open;});
+    const roster=el('details','sc-details sc-battlefield');roster.open=rosterOpen;roster.addEventListener('toggle',()=>{rosterOpen=roster.open;});
     roster.append(el('summary','','Battlefield'));
     const teams=el('div','sc-teams');
+    const ability=s.nextAbilities.find(b=>b.id===selected);
+    const legal=new Set(ability?ability.targetGroups?Object.values(ability.targetGroups).flat():ability.targets:[]);
+    const chosen=new Set(ability&&target?ability.targetGroups?.[target]??[target]:[]);
     for(const side of ['ALLY','ENEMY']){
       const team=el('section','sc-team');team.append(el('h3','sc-team-title',side==='ALLY'?'Party':'Enemies'));
-      for(const a of s.actors.filter(a=>a.side===side))team.append(actorCard(a,s,info,showInspector));
+      for(const a of s.actors.filter(a=>a.side===side))team.append(actorCard(a,s,info,showInspector,legal.has(a.id),chosen.has(a.id)));
       teams.append(team);
     }
-    roster.append(teams);panel.append(roster);
-    const log=el('details','sc-details sc-log');log.open=logOpen;log.addEventListener('toggle',()=>{logOpen=log.open;});
+    roster.append(teams);combat.append(roster,actions);panel.append(combat);
+    if(entries.length){const latest=el('div','sc-latest',logText(entries.at(-1),s));latest.hidden=viewTab!=='Battle';panel.append(latest);}
+    const log=el('details','sc-details sc-log');log.open=true;log.hidden=viewTab!=='Log';log.addEventListener('toggle',()=>{logOpen=log.open;});
     log.append(el('summary','','Combat log · '+entries.length));
     if(!entries.length)log.append(el('p','sc-hint','No actions committed yet.'));
     for(const entry of entries.slice(-30).reverse()){
       const item=el('div','sc-log-entry');item.append(el('div','sc-log-line',logText(entry,s)),el('small','sc-log-source',entry.source==='PANEL'?'Panel':'GM / Chat'));
+      for(const result of entry.result?.targetResults??[]){
+        item.append(el('div','sc-log-effect',nameOf(s,result.target)+' · '+(result.effectiveHealing!==undefined?'+'+result.effectiveHealing+' HP':result.effectiveDamage!==undefined?result.effectiveDamage+' HP lost':'Effect')+(result.hpAfter!==undefined?' · '+result.hpAfter+' HP left':'')));
+      }
       for(const event of entry.result?.events??[])item.append(el('div','sc-log-effect',event));
       log.append(item);
     }
     panel.append(log);
-    const saves=el('details','sc-details');saves.open=saveOpen;saves.addEventListener('toggle',()=>{saveOpen=saves.open;});saves.append(el('summary','','Combat saves · '+checkpoints.length));
+    const saves=el('details','sc-details');saves.open=true;saves.hidden=viewTab!=='Saves';saves.addEventListener('toggle',()=>{saveOpen=saves.open;});saves.append(el('summary','','Combat saves · '+checkpoints.length));
     const saveButton=button('Create checkpoint','sc-secondary',()=>{const r=bridge.checkpoint(cursor);notice=r.ok?'Checkpoint created.':r.message;render(true);});saveButton.disabled=busy||!ready||checkpoints.length>=12;
     const retry=button('Save again','sc-secondary',()=>{const r=bridge.retrySave(cursor);notice=r.ok?'Save requested.':r.message;render(true);});retry.disabled=busy||!ready;
     const saveControls=el('div','sc-save-controls');saveControls.append(saveButton,retry);saves.append(saveControls);

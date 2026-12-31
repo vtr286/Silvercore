@@ -33,10 +33,20 @@ export function noteHelp(note){
  if(modifier==='RESISTANT')return status+': periodic potency is halved; listed stat penalties use ×0.875. Resistant turn denial requires a defined conversion.';
  return note;
 }
+function conditionHelp(c){
+ if(c.all)return '('+c.all.map(conditionHelp).join(' AND ')+')';
+ if(c.any)return '('+c.any.map(conditionHelp).join(' OR ')+')';
+ if(c.not)return 'NOT '+conditionHelp(c.not);
+ if(c.metric==='STATUS')return c.subject+' has '+c.status;
+ return c.subject+' '+c.metric.replace('_',' ')+' '+({LT:'<',LTE:'≤',EQ:'=',GTE:'≥',GT:'>'}[c.op])+' '+c.value;
+}
 export function abilityHelp(b){
  if(b.id==='defend')return 'Free · self\n'+text.DEFEND;
  if(b.id==='reposition')return 'Free · changes front/back row.\nConsumes the current turn. Living front enemies protect their own rear from melee.';
  const lines=[...(b.description?[b.description]:[]),b.mpCost+' MP'];
+ if(b.targetMode)lines.push('Target: '+b.targetMode+(b.targetMode==='SELECTED'?' (1–'+(b.maxTargets??2)+')':''));
+ if(b.requirements)lines.push('Requires: '+conditionHelp(b.requirements));
+ for(const m of b.powerModifiers??[])lines.push('Power ×'+m.factor+' when '+conditionHelp(m.when));
  if(b.cooldown)lines.push('Cooldown: '+b.cooldown+' full subsequent round(s); cannot repeat in the casting round.');
  if(b.kind==='DAMAGE'){
   lines.push(b.category+' · '+b.range+' · '+(b.element??b.form??'untyped')+' · '+b.hits+' hit(s)');
@@ -45,8 +55,15 @@ export function abilityHelp(b){
  else if(b.kind==='STATUS')lines.push('Status · '+b.range+' · '+b.targetSide);
  if(b.proficiency!==undefined)lines.push('Proficiency '+b.proficiency+' · ×'+[1,1.05,1.1,1.15,1.2][Math.floor(b.proficiency/25)]);
  for(const e of b.effects??[]){
-  lines.push((e.recipient==='SOURCE'?'Self: ':'')+e.status+' · '+e.duration+(['POISON','BURN','BLEED','REGEN','STUN','FREEZE','SLEEP'].includes(e.status)?' activation(s)':' full subsequent round(s)'));
-  lines.push((text[e.status]??'')+' '+(e.condition==='ON_DAMAGE'?'Requires actual HP damage.':'Applied on use.'));
+  const op=e.operation??'APPLY_STATUS',prefix=e.recipient==='SOURCE'?'Self: ':'';
+  if(op==='APPLY_STATUS'){
+   lines.push(prefix+e.status+' · '+e.duration+(['POISON','BURN','BLEED','REGEN','STUN','FREEZE','SLEEP'].includes(e.status)?' activation(s)':' full subsequent round(s)'));
+   lines.push(text[e.status]??'');
+  }else if(op==='REMOVE_STATUS')lines.push(prefix+'Remove '+(e.statuses?.join(', ')??e.category.toLowerCase()+' statuses')+' (Resolve excluded).');
+  else lines.push(prefix+op.replaceAll('_',' ')+(op==='DRAIN_MP'?' · transfer actual MP drained to caster, capped at max MP.':''));
+  lines.push(e.condition==='ON_DAMAGE'?'Requires actual HP damage.':'Applied on use.');
+  if(e.chance!==undefined)lines.push('Chance: '+e.chance+'% (seeded).');
+  if(e.when)lines.push('When: '+conditionHelp(e.when));
   if(e.flat!==undefined)lines.push('Base potency: '+e.flat);
   if(e.stat)lines.push('Base potency: floor('+e.stat+' × '+e.coefficient+')');
   if(e.cap!==undefined)lines.push('Potency cap: '+e.cap);

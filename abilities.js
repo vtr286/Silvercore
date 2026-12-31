@@ -17,7 +17,15 @@ const fixed=[
  damage('dawn_ray','Dawn Ray','A radiant strike that can interfere with spellcasting.','MAGICAL',1,5,null,'LIGHT','MAGIC',{cooldown:1,effects:[effect('SILENCE',1,'ON_DAMAGE')]}),
  {id:'restoring_gleam',name:'Restoring Gleam',description:'Heals a single living ally and grants regeneration.',kind:'HEAL',power:.8,mpCost:6,proficiency:0,spell:true,effects:[effect('REGEN',2,'ON_USE',{stat:'WIS',coefficient:.15})]},
  status('sanctuary','Sanctuary','Shields one ally against physical and magical attacks.',6,'ALLY',[effect('PROTECT',2),effect('SHELL',2)],{cooldown:2}),
- status('battle_rhythm','Battle Rhythm','A nonmagical stance that improves attack and speed.',4,'SELF',[effect('MIGHT',2),effect('HASTE',2)],{spell:false,cooldown:2})
+ status('battle_rhythm','Battle Rhythm','A nonmagical stance that improves attack and speed.',4,'SELF',[effect('MIGHT',2),effect('HASTE',2)],{spell:false,cooldown:2}),
+ damage('crescent_sweep','Crescent Sweep','A sweeping blow across a reachable enemy row.','PHYSICAL',.8,5,'SLASH',null,'MELEE',{targetMode:'ROW',cooldown:1}),
+ {id:'purifying_light',name:'Purifying Light',description:'Heals a living ally and removes Poison and Burn.',kind:'HEAL',power:.75,mpCost:6,proficiency:0,spell:true,effects:[{operation:'REMOVE_STATUS',condition:'ON_USE',statuses:['POISON','BURN']}]},
+ damage('executioners_edge',"Executioner's Edge",'Deals increased damage when the target starts below 25% HP.','PHYSICAL',1,5,'SLASH',null,'MELEE',{powerModifiers:[{when:{subject:'TARGET',metric:'HP_PERCENT',op:'LT',value:25},factor:1.75}]}),
+ damage('chain_lightning','Chain Lightning','Hits one to three chosen enemies, paying once per cast.','MAGICAL',.75,8,null,'LIGHTNING','MAGIC',{targetMode:'SELECTED',maxTargets:3,cooldown:1}),
+ status('second_wind','Second Wind','Recover 20% of your maximum HP. Requires 60% HP or less.',4,'SELF',[{operation:'RESTORE_HP',condition:'ON_USE',stat:'MAX_HP',coefficient:.2}],{targetMode:'SELF',spell:false,cooldown:2,requirements:{subject:'SOURCE',metric:'HP_PERCENT',op:'LTE',value:60}}),
+ damage('mana_siphon','Mana Siphon','A dark strike draws up to 5 MP from a wounded surviving enemy.','MAGICAL',.6,2,null,'DARK','MAGIC',{cooldown:1,effects:[{operation:'DRAIN_MP',condition:'ON_DAMAGE',flat:5}]}),
+ damage('frost_nova','Frost Nova','Hits all reachable enemies; each wounded survivor independently has a 50% chance of Slow.','MAGICAL',.7,9,null,'ICE','MAGIC',{targetMode:'ALL',cooldown:2,effects:[effect('SLOW',2,'ON_DAMAGE',{chance:50})]}),
+ status('nullification','Nullification','Removes positive effects from one enemy (not Resolve).',5,'ENEMY',[{operation:'REMOVE_STATUS',condition:'ON_USE',category:'POSITIVE'}],{cooldown:1})
 ];
 const clone=x=>structuredClone(x);
 export function verifyTemplate(a){
