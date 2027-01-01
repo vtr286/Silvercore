@@ -195,6 +195,9 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  descendants(mage2).find(n=>n.tagName==='button'&&n.textContent==='Add library ability').click();
  assert.ok(visible(root).some(n=>n.textContent==='Winter Verdict · DAMAGE'));
  vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
+ vclick('Encounter');fieldVisible('Encounter setup name','Reusable test');vclick('Save encounter setup');
+ assert.match(storage.get('silvercore.encounter-setups.v1'),/Winter Verdict/);
+ vclick('Load SMOKE');vclick('Load setup Reusable test');vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
  vclick('Cancel');assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
  // Alpha.4: explicit tagged requests are non-advancing; model proposals are review-only.
  ctx.chatId='five';emit('chat');push('START new');assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok,true);
@@ -235,13 +238,18 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  // Alpha.5: structured proposal and validation retry limit, no cursor supplied by the model.
  ctx.chatId='six';emit('chat');push('START new');assert.ok((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok);
  reopen();vclick('GM');vclick('Prepare proposal');sendPrepared();await state();
- const structured={type:'ABILITY_DRAFT',title:'Arcane Reversal',rationale:'Siphon mana',kind:'DAMAGE',category:'MAGICAL',power:.8,mpCost:3,cooldown:2,effects:[{operation:'DRAIN_MP',condition:'ON_DAMAGE',flat:5}]};
- assert.ok((await call('SilverCoreDraftAbility',structured)).ok);
- fieldVisible('Ability library name (optional for single use)','Alpha5 library');vclick('Save ability to library');assert.match(storage.get('silvercore.abilities.v1:Alpha5%20library'),/DRAIN_MP/);assert.equal((await state()).state.actions,0);
+ const structured={type:'ABILITY_DRAFT',title:'Arcane Reversal',rationale:'Siphon mana',kind:'DAMAGE',category:'MAGICAL',powerPercent:80,mpCost:3,cooldown:2,effects:[{operation:'DRAIN_MP',condition:'ON_DAMAGE',flat:5}]};
+ const draftReturn=await call('SilverCoreDraftAbility',structured);assert.ok(draftReturn.ok);assert.equal(draftReturn.proposal.definition.power,.8);
+ const preEdit=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
+ const oldSave=visible(root).find(n=>n.tagName==='button'&&n.textContent==='Save ability to library');
+ vclick('Edit proposed ability');fieldVisible('Base power multiplier','0.65');vclick('Apply ability to draft');
+ assert.match(root.textContent,/MATK × 0.65/);assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),preEdit);
+ oldSave.click();assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),preEdit);
+ fieldVisible('Ability library name (optional for single use)','Alpha5 library');vclick('Save ability to library');assert.match(storage.get('silvercore.abilities.v1:Alpha5%20library'),/DRAIN_MP/);assert.equal(JSON.parse(storage.get('silvercore.abilities.v1:Alpha5%20library'))[0].power,.65);assert.equal((await state()).state.actions,0);
  vclick('Prepare proposal');sendPrepared();await state();
  assert.equal((await call('SilverCoreDraftAbility',{...structured,category:'NO'})).attemptsRemaining,1);
  assert.equal((await call('SilverCoreDraftAbility',{...structured,category:'NO'})).attemptsRemaining,0);
- assert.equal((await call('SilverCoreDraftAbility',structured)).code,'PROPOSAL_RETRY_LIMIT');
+ assert.equal((await call('SilverCoreDraftAbility',structured)).code,'PROPOSAL_RETRY_LIMIT');assert.match(root.textContent,/Retry limit reached/);
  assert.equal((await state()).state.actions,0);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.

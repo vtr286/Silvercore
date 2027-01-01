@@ -1,3 +1,91 @@
+SILVERCORE 0.6.0-alpha.6 — PROPOSAL PRECISION / REUSABLE SETUPS
+============================================================
+SANDBOX ONLY. Back up your SilverCore extension folder, chat JSONL saves
+and important local library JSON. Replace the extension with this zip's
+SilverCore folder, keep only one version enabled, then refresh SillyTavern.
+Verify 0.6.0-alpha.6 via SilverCoreState DEBUG. The save schema, original
+engine rules, actor ability schema and browser storage keys are preserved.
+Keep the same browser and SillyTavern origin to retain local libraries
+and profiles. Saved encounters contain starting config, not campaign state.
+
+GM REVIEW
+* Natural-language requests work as before. Structured DraftAbility now uses
+  integer powerPercent (50 = 0.5x, 80 = 0.8x, 100 = 1x, 0 for status).
+  coefficientPercent and factorPercent likewise represent percentages.
+  The adapter converts these to canonical decimal definitions, so the
+  graphical designer, saved abilities, journal and legacy Propose JSON
+  retain their previous decimal schema. Do not mix the two schemas.
+* Review the actual mechanics, not the GM prose. Click Edit proposed ability
+  to open the existing graphical designer; adjust power, cost, effects,
+  targeting, etc. For temporary moves, enter an exact target token if changed.
+  Apply ability to draft validates the proposal and returns to human review.
+  No MP or action is spent by editing. Approve & execute explicitly commits.
+  Reusable drafts can be saved but cannot consume a turn.
+* Edit proposal JSON (advanced) supports outcomes, conditions and target
+  tokens. Type and actor/round/action cursor cannot change. Illegal target,
+  unaffordable cost, failed requirements or invalid mechanics are rejected;
+  prior review remains intact. Stale edit/approval buttons cannot commit.
+  A refresh, checkpoint restore or save revision change invalidates pending
+  review. Edits are memory-only until explicit save or approval.
+* Invalid GM proposals now display the validation message and correction
+  count in the GM tab. Two invalid attempts exhaust the request; open a
+  fresh Prepare proposal and send it manually. The model may still call
+  repeatedly, but extra calls cannot draft or advance combat.
+* DRAIN_MP: target recipient (or omit), actual surviving-target MP drained
+  transfers to caster up to max MP. ON_DAMAGE requires actual positive HP
+  damage against a surviving target. No drain from a defeated target.
+
+LIBRARIES / SETUPS
+* GM review defaults to your last selected library when one is known.
+  Choose a saved library or enter a name; Save ability to library preserves
+  other entries, rejects a differing duplicate ID, and remembers the name.
+  Studio permits explicitly confirmed replacement of individual templates.
+* Abilities > Merge saved library into draft safely combines saved and
+  unsaved definitions, rejecting conflicting IDs. Load replaces draft only
+  after confirmation. Save current library merges into persistent storage.
+  Actor copies remain independent, including character proficiency.
+* New encounter > Encounter > Reusable encounter setups lets you save,
+  load and delete named entire starting setups (both rosters, skills,
+  stats, starting HP/MP, seed, formation, opening and control). Copy current
+  encounter setup retrieves the original starting setup even mid-battle.
+  Load and copy replace the Studio draft, never the active encounter.
+  Then validate and start intentionally, or cancel to return to combat.
+  Party profiles remain available to reuse only the allies. Both libraries
+  are browser-local; portable encounter JSON is also available (control
+  settings must be selected manually for the existing raw JSON import).
+  Setup library limit: 30 setups / 1 MB.
+
+LIVE SMOKE TESTS
+1. SMOKE, FULL_PARTY, V's turn: ask for Shield Feint dealing 0.5x ATK,
+   2 MP and 50% chance of Slow on HP damage. Prepare proposal, Send.
+   Confirm factor 0.5. Try editing power to 0.6 then 0.5, validate.
+   No turn or MP changes until approval. Fixed fixture gives 5 HP damage,
+   V MP 12 -> 10, and seeded roll 63.88 (miss). Restore start, retest.
+2. Ask for Arcane Reversal as a reusable library draft: 0.8x MATK, 3 MP,
+   2 full-round cooldown, drain 5 MP from a surviving wounded target.
+   Verify the review, edit if needed, save. In STATUS, add to Mage,
+   choose Hexcaster while it has >14 HP and >=5 MP, with Mage missing MP.
+   Expected neutral hit at MATK 30/MDEF 10: 14 HP damage, target -5 MP,
+   caster net +2 MP unless capped. Actual damage may depend on effects.
+3. Save a full encounter setup with custom abilities, cancel, reopen,
+   load it, check both sides and control mode. Confirm live save unchanged
+   until you explicitly start a new encounter.
+4. Trigger an invalid proposal (e.g. powerPercent 400 for temporary skill).
+   Verify clear failure and no battle changes. Retry with legal mechanics.
+
+VALIDATION
+107 automated tests pass (node --test *.mjs), including mock DOM/host
+proposal editing and setup reuse, strict percentage inputs, seeded replay,
+positive MP drain, missing/illegal/stale proposals and conflict safety.
+The user's real alpha.5 journal was replayed independently: all 17 committed
+actions, exact hit/effect traces and final ledger matched alpha.5.
+No new battle math or save migration. Real SillyTavern/model cooperation,
+layout and browser-local persistence across actual restart need live testing.
+GM can still misunderstand natural language; always review. No boss scripting
+or campaign integration in this release.
+
+Earlier release documentation follows; newer instructions take precedence.
+============================================================
 SILVERCORE 0.6.0-alpha.5 — GM RELIABILITY / PARTY PROFILES
 =========================================================
 Sandbox-only. Install as usual: back up existing extension and chat saves,

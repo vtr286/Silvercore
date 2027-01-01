@@ -1,4 +1,6 @@
 import {createEditor} from './editor.js';
+import {mountAbilityDesigner} from './designer.js';
+import {listAbilityLibraries} from './abilities.js';
 import {abilityHelp,statusHelp,noteHelp,actorHelp,inspectAbilities} from './help.js';
 // SilverCore native sandbox panel. DOM only; no network, chat writes, or game math.
 const el=(tag,cls='',text='')=>{
@@ -136,7 +138,7 @@ export function installPanel(bridge){
   const panel=el('section','sc-panel');panel.setAttribute('aria-label','SilverCore combat');panel.hidden=true;
   root.append(launcher,panel);document.body.append(root);
   const layout=attachLayout(root,panel);
-  let editing=null,viewTab='Battle',lastProposalId=null,libraryScope='';
+  let editing=null,viewTab='Battle',lastProposalId=null,libraryScope='',lastFeedback='';
   const traceOpen=new Set();
   let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true,saveOpen=false;
   const help=el('section','sc-help-popup');help.hidden=true;help.setAttribute('role','dialog');help.setAttribute('aria-label','SilverCore information');root.append(help);
@@ -197,12 +199,15 @@ export function installPanel(bridge){
       closeHelp();closeInspector();layout.show(false);root.hidden=!origin;panel.hidden=true;launcher.hidden=!origin;launcher.textContent='SilverCore · New encounter';open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;
       launcher.disabled=!!(origin?.error||origin?.busy||!origin?.ready);launcher.title=origin?.error??'Create a standalone encounter';return;
     }
-    const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote,proposal}=view;
+    const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote,proposal,proposalFeedback}=view;
     const cursor={key,revision,round:s.round,actions:s.actions,next:s.next,controller:s.nextController};
-    if(lastKey!==key){lastProposalId=null;traceOpen.clear();libraryScope='';viewTab='Battle';closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
-    if(proposal?.id&&lastProposalId!==proposal.id){open=true;viewTab='GM';panel.scrollTop=0;libraryScope='';}
+    if(lastKey!==key){lastProposalId=null;lastFeedback='';traceOpen.clear();libraryScope='';viewTab='Battle';closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
+    if(proposal?.id&&lastProposalId!==proposal.id){open=true;viewTab='GM';panel.scrollTop=0;try{libraryScope=window.localStorage.getItem('silvercore.last-library')??'';}catch{libraryScope='';}notice='Proposal ready for review.';}
+    const feedbackStamp=JSON.stringify(proposalFeedback??null);
+    if(proposalFeedback&&proposalFeedback.attemptsRemaining===0&&lastFeedback!==feedbackStamp){open=true;viewTab='GM';panel.scrollTop=0;notice='No proposal created. Review the validation error below.';}
+    lastFeedback=feedbackStamp;
     lastProposalId=proposal?.id??null;
-    const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus,proposal?.id]);
+    const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus,proposal?.id,proposal?.editVersion,proposalFeedback]);
     if(!force&&stamp===lastStamp)return;
     const token=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,revision]);
     if(token!==choicesToken){choicesToken=token;selected=null;target=null;notice='';}
@@ -259,14 +264,34 @@ export function installPanel(bridge){
       const decision=(label,choice,cls)=>{const b=button(label,cls,()=>{
         if(choice==='APPROVE'&&!globalThis.window?.confirm('Commit this proposal? It consumes the current turn.'))return;
         if(choice==='SAVE'&&!globalThis.window?.confirm('Save this definition to the named local library?'))return;
-        const r=bridge.reviewProposal({...cursor,id:proposal.id,decision:choice,scope:libraryScope});notice=r.ok?(choice==='APPROVE'?'Proposal committed.':choice==='SAVE'?'Ability saved to library.':'Proposal rejected.'):r.message;
+        const r=bridge.reviewProposal({...cursor,id:proposal.id,editVersion:proposal.editVersion,decision:choice,scope:libraryScope});notice=r.ok?(choice==='APPROVE'?'Proposal committed.':choice==='SAVE'?'Ability saved to library.':'Proposal rejected.'):r.message;
         if(r.ok&&choice==='APPROVE')viewTab='Battle';render(true);
       });b.disabled=busy||!ready;return b;};
-      if(p.definition){const label=el('label','sc-edit-field');label.append(el('span','','Ability library name (optional for single use)'));const input=el('input');input.type='text';input.value=libraryScope;input.addEventListener('input',()=>libraryScope=input.value);label.append(input);review.append(label,decision('Save ability to library','SAVE','sc-secondary'));}
+      const editRequest=data=>bridge.reviewProposal({...cursor,id:proposal.id,editVersion:proposal.editVersion,decision:'EDIT',data});
+      const applyEdit=data=>{const r=editRequest(data);if(!r.ok)throw new Error(r.message);notice='Proposal updated. Review the revised mechanics before approval.';render(true);};
+      if(p.definition){
+        const openDesign=button('Edit proposed ability','sc-secondary',()=>{
+          review.replaceChildren();
+          const targetField=el('label','sc-edit-field'),targetInput=el('input');targetInput.value=p.target??'';targetInput.type='text';
+          if(p.type==='IMPROVISE'){targetField.append(el('span','','Target token'),targetInput);review.append(targetField);}
+          const host=el('div','sc-editor');review.append(host);
+          mountAbilityDesigner(host,{initial:p.definition,heading:'Edit GM ability proposal',onCancel:()=>render(true),onApply:definition=>applyEdit({...p,title:definition.name,definition,...(p.type==='IMPROVISE'?{target:targetInput.value.trim()}:{})})});
+        });openDesign.disabled=busy||!ready;review.append(openDesign);
+      }
+      const advanced=el('details','sc-details');advanced.append(el('summary','','Edit proposal JSON (advanced)'));
+      const json=el('textarea','sc-edit-json');json.rows=10;json.value=JSON.stringify(p,null,2);json.setAttribute('aria-label','Proposal JSON');
+      const issue=el('p','sc-hint');issue.setAttribute('role','status');
+      const update=button('Validate proposal edit','sc-secondary',()=>{try{applyEdit(JSON.parse(json.value));}catch(e){issue.textContent=e.message;}});update.disabled=busy||!ready;
+      advanced.append(el('p','sc-hint','Edits remain uncommitted. Type, actor and combat cursor cannot change.'),json,update,issue);review.append(advanced);
+      if(p.definition){const label=el('label','sc-edit-field');label.append(el('span','','Ability library name (optional for single use)'));const input=el('input');input.type='text';input.value=libraryScope;input.addEventListener('input',()=>libraryScope=input.value);label.append(input);review.append(label);
+      let names=[];try{names=listAbilityLibraries(window.localStorage)}catch{}
+      if(names.length){const picker=el('label','sc-edit-field'),select=el('select');picker.append(el('span','','Choose saved library'));for(const name of ['',...names]){const opt=el('option','',name||'Choose library');opt.value=name;select.append(opt)}select.value=names.includes(libraryScope)?libraryScope:'';select.addEventListener('change',()=>{libraryScope=select.value;input.value=libraryScope});picker.append(select);review.append(picker);}
+      review.append(decision('Save ability to library','SAVE','sc-secondary'));}
       const buttons=el('div','sc-editor-toolbar');
       if(p.type!=='ABILITY_DRAFT')buttons.append(decision('Approve & execute','APPROVE','sc-primary'));
       buttons.append(decision('Reject proposal','REJECT','sc-secondary'));review.append(buttons);gm.append(review);
     }else{
+      if(proposalFeedback)gm.append(el('div','sc-notice','GM proposal rejected: '+proposalFeedback.message+' · '+(proposalFeedback.attemptsRemaining?'One correction allowed.':'Retry limit reached. Prepare a fresh request.')));
       gm.append(el('h3','sc-section-title','Interact with the GM'),el('p','sc-hint','Type your request in chat first if desired, then prepare the request and Send. These modes never advance combat automatically.'));
       if(!s.outcome)gm.append(prep('Prepare dialogue','DIALOGUE'),prep('Prepare proposal','PROPOSAL'));
       gm.append(prep(s.outcome?'Prepare final narration':'Prepare narration','NARRATION'),el('p','sc-hint','Dialogue is free. Consequential actions require a proposal and explicit approval. Unsaved proposals are discarded on refresh or combat changes.'));

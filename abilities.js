@@ -59,11 +59,15 @@ export function listAbilityLibraries(storage){
  for(let i=0;i<(storage.length??0);i++){const k=storage.key(i);if(k?.startsWith(prefix))try{names.push(decodeURIComponent(k.slice(prefix.length)))}catch{}}
  return names.sort();
 }
-export function mergeAbilityLibrary(storage,scope,items,{replace=false}={}){
- const existing=readAbilityLibrary(storage,scope),map=new Map(existing.map(a=>[a.id,a]));
+export function mergeAbilityDefinitions(existing,items,{replace=false}={}){
+ const map=new Map(parseAbilityLibrary(JSON.stringify(existing)).map(a=>[a.id,a]));
  for(const a of parseAbilityLibrary(JSON.stringify(items))){
   if(map.has(a.id)&&JSON.stringify(map.get(a.id))!==JSON.stringify(a)&&!replace)throw new Error('Ability ID already exists with different mechanics: '+a.id+'. Use individual replace after review.');
   map.set(a.id,a);
  }
- return writeAbilityLibrary(storage,scope,[...map.values()]);
+ return parseAbilityLibrary(JSON.stringify([...map.values()]));
+}
+export function mergeAbilityLibrary(storage,scope,items,options={}){
+ const merged=mergeAbilityDefinitions(readAbilityLibrary(storage,scope),items,options);
+ return writeAbilityLibrary(storage,scope,merged);
 }

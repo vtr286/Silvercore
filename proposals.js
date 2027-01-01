@@ -44,3 +44,12 @@ export function commitProposal(p,battle){
  if(v.type==='ABILITY_DRAFT')throw new Error('Library drafts are not combat journal operations.');
  return v.type==='IMPROVISE'?battle.improvise(v):battle.resolveOutcome(v);
 }
+
+// Human-only editing: preserve the request's type and combat cursor.
+// Revalidate all mechanics and affordability before a new review can replace it.
+export function editProposal(original,edited,battle){
+ const next=parseProposal(JSON.stringify(edited),battle);
+ check(next.type===original.type,'Cannot change proposal type. Prepare a new request instead.');
+ for(const key of ['actor','round','actionIndex'])check(next[key]===original[key],'Cannot change proposal actor or cursor.');
+ return next;
+}
