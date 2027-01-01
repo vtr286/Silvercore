@@ -27,8 +27,15 @@ export function parseProposal(raw,battle){
  }
  only(p,[...keys,'outcome','mpCost','requirements']);const r=battle.previewResolution(p);check(r.ok,r.message);return p;
 }
+function humanCondition(c){
+ if(c.all)return '('+c.all.map(humanCondition).join(' AND ')+')';
+ if(c.any)return '('+c.any.map(humanCondition).join(' OR ')+')';
+ if(c.not)return 'NOT '+humanCondition(c.not);
+ const subject=c.subject==='SOURCE'?'Acting character':'Target';
+ return c.metric==='STATUS'?subject+' has '+c.status:(c.metric==='ROUND'?'Round':subject+' '+(c.metric==='HP_PERCENT'?'HP':'MP'))+' '+({LT:'<',LTE:'≤',EQ:'=',GTE:'≥',GT:'>'}[c.op]??c.op)+' '+c.value+(c.metric==='ROUND'?'':'%');
+}
 export function proposalDescription(p,battle){
- return p.type==='OUTCOME'?p.outcome+' · '+p.mpCost+' MP · consumes current turn\nTarget: '+p.target+'\nRequired: '+JSON.stringify(p.requirements):
+ return p.type==='OUTCOME'?p.outcome+' · '+p.mpCost+' MP · consumes current turn\nTarget: '+p.target+'\nRequired: '+humanCondition(p.requirements):
  describeAbility(p.definition)+(p.type==='IMPROVISE'?'\nTarget: '+p.target+' · affects '+(battle?.previewImprovised(p).targets??[p.target]).map(id=>battle?.state().actors.find(a=>a.id===id)?.name??id).join(', ')+' · consumes current turn · single use':'\nLibrary draft only; no turn or combat change');
 }
 export function commitProposal(p,battle){

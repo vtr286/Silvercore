@@ -5,6 +5,7 @@ import { installPanel } from './panel.js';
 import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS} from './generator.js';
 import {parseIdentities} from './identity.js';
 import {parseProposal,proposalDescription,commitProposal} from './proposals.js';
+import {buildDraft,buildOutcome,draftFields,draftRequired,outcomeFields,outcomeRequired} from './gm-drafts.js';
 import {readAbilityLibrary,writeAbilityLibrary,verifyTemplate} from './abilities.js';
 import {setupBattle} from './encounter.js';
 import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
@@ -237,7 +238,7 @@ function syncGuard(session,before,args){
 // User-only encounter creation. No model call or campaign write. One active encounter per chat.
 function panelSetupView(){
  const key=chatKey(),session=current();
- return key?{key,revision:session?.save.stamp??null,existing:!!session,busy:busy(),ready:safetyReady,error:loadErrors.get(key)??null}:null;
+ return key?{key,revision:session?.save.stamp??null,existing:!!session,setup:session?structuredClone(session.save.setup):null,busy:busy(),ready:safetyReady,error:loadErrors.get(key)??null}:null;
 }
 function panelStart(req){
  const key=chatKey(),prior=current();
@@ -350,12 +351,12 @@ function prepareRequest(req){
  if(input.value.startsWith('(OOC — SilverCore '))return error('DRAFT_EXISTS','Send or clear the existing SilverCore request first.');
  const token=globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
  const head='(OOC — SilverCore '+req.mode+' request '+token+')';
- const instruction=req.mode==='DIALOGUE'?'Dialogue only. Read SilverCoreState if needed. Do not advance combat or call Act, Delegate or Propose. If a consequential action is requested, ask the player to use Prepare proposal.':req.mode==='PROPOSAL'?'Read SilverCoreState first if sync is required. Use SilverCorePropose once to draft the requested mechanics. Do not execute or delegate. Wait for panel approval.':'Read SilverCoreState once, then narrate only committed actions and outcome. No new combat actions, proposals or campaign writes.';
+ const instruction=req.mode==='DIALOGUE'?'Dialogue only. Read SilverCoreState if needed. Do not advance combat or call Act, Delegate or Propose. If a consequential action is requested, ask the player to use Prepare proposal.':req.mode==='PROPOSAL'?'Read SilverCoreState first if sync is required. Use SilverCoreDraftAbility for improvised/reusable abilities or SilverCoreDraftOutcome for escape/negotiation. Use structured parameters, not JSON strings. Actor/round are automatic. On error correct once; never remove requested mechanics to pass validation. If still invalid, stop and explain. Do not execute or delegate. Wait for panel approval.':'Read SilverCoreState once, then narrate only committed actions and outcome. No new combat actions, proposals or campaign writes.';
  const draft=[head,instruction,'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
- session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,used:false};
+ session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,used:false,failures:0};
  input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return {ok:true};
 }
-function propose(session,args){
+function propose(session,args,builder=null){
  if(!session)return noSession();
  const request=session.request,s=session.battle.state();
  if(!request||request.mode!=='PROPOSAL'||!latestUserText().startsWith(request.head+'\n')||request.used)
@@ -363,11 +364,12 @@ function propose(session,args){
  if(request.round!==s.round||request.actions!==s.actions||request.next!==s.next)return error('STALE_PROPOSAL','Combat changed; prepare a new request.');
  if(session.syncRequired)return error('SYNC_REQUIRED','Read SilverCoreState before proposing.');
  if(session.proposal)return error('PROPOSAL_PENDING','Player must review or reject the existing proposal.');
+ if((request.failures??0)>=2)return error('PROPOSAL_RETRY_LIMIT','Stop calling proposal tools. Explain the issue and ask the player to prepare a fresh request.');
  try{
-  const p=parseProposal(args.proposalJson,session.battle);
+  const p=parseProposal(builder?JSON.stringify(builder(args,s)):args.proposalJson,session.battle);
   session.proposal={id:request.head,revision:session.save.stamp,data:p,description:proposalDescription(p,session.battle)};request.used=true;
   redraw();return {ok:true,proposal:p,instruction:'WAIT: player must approve in SilverCore panel. No action has committed.'};
- }catch(e){return error('INVALID_PROPOSAL',e.message);}
+ }catch(e){request.failures=(request.failures??0)+1;return {...error('INVALID_PROPOSAL',e.message),attemptsRemaining:Math.max(0,2-request.failures),instruction:request.failures>=2?'STOP. Explain the failure; ask for a fresh proposal request.':'Correct the invalid field once, preserving requested mechanics.'};}
 }
 function reviewProposal(req){
  const {failure,session}=validatePanel(req);if(failure)return failure;
@@ -479,8 +481,18 @@ function register(){
     action:asJSON(({details,report})=>current()?reportState(current(),details===true?'DEBUG':modeOf({report},current())):noSession()),stealth:false,
   });
   registerFunctionTool({
+    name:'SilverCoreDraftAbility',displayName:'SilverCore — Draft ability',
+    description:'Preferred tool after Prepare proposal. Draft an IMPROVISE single-use move or ABILITY_DRAFT reusable skill. Actor/round/index automatically taken from current state. IMPROVISE requires target token. Use category PHYSICAL or MAGICAL for DAMAGE; form SLASH/PIERCE/BLUNT/NONE; element NONE or named element; range MELEE/RANGED/MAGIC. Effects are structured objects: e.g. {operation:APPLY_STATUS,condition:ON_DAMAGE,status:SLOW,duration:1,chance:50}; mana siphon {operation:DRAIN_MP,condition:ON_DAMAGE,flat:5}. Chance is percent 0–100. Do not silently drop requested mechanics. Human approval required, no action executed.',
+    parameters:schema(draftFields,draftRequired),shouldRegister:()=>Boolean(current()&&!current().battle.state().outcome),action:asJSON(args=>propose(current(),args,buildDraft)),stealth:false,
+  });
+  registerFunctionTool({
+    name:'SilverCoreDraftOutcome',displayName:'SilverCore — Draft outcome',
+    description:'After Prepare proposal only, draft a negotiated outcome or escape/surrender. Use exact living opponent target ID; condition subject SOURCE (current ally) or TARGET (opponent), not actor IDs. Example requirements {subject:TARGET,metric:HP_PERCENT,op:LTE,value:60}. Actor/round/index bound automatically. Human approval required; no execution.',
+    parameters:schema(outcomeFields,outcomeRequired),shouldRegister:()=>Boolean(current()&&!current().battle.state().outcome),action:asJSON(args=>propose(current(),args,buildOutcome)),stealth:false,
+  });
+  registerFunctionTool({
     name:'SilverCorePropose',displayName:'SilverCore — Draft GM Proposal',
-    description:'Only after a player sends Prepare proposal from the panel. Read SilverCoreState if needed. Draft one proposal for human approval, NEVER execute it. JSON: {type:IMPROVISE|ABILITY_DRAFT|OUTCOME,title,rationale}. IMPROVISE adds actor,round,actionIndex,target,definition (full alpha.2 ability schema; proficiency 0, power <=3, <=3 hits, no cooldown, known statuses; exact target token). ABILITY_DRAFT adds definition only, for reusable library review. OUTCOME adds actor,round,actionIndex,target (living opponent),outcome ESCAPED (party escapes)|SURRENDERED (party yields)|ENEMY_SURRENDERED|NEGOTIATED,mpCost,requirements (condition tree; e.g. {subject:SOURCE,metric:HP_PERCENT,op:LTE,value:40}). Outcomes consume a living ally turn; engine checks conditions, player approves. For a new temporary mechanic express it as an IMPROVISE ability using existing effects. No arbitrary stat edits, actor spawning, scripting, campaign writes, or hidden action. Full ability fields: id,name,kind,power,mpCost,proficiency; DAMAGE category,form,element,range,hits; STATUS targetSide,range,spell,effects; optional targetMode,maxTargets,requirements,powerModifiers,effects. On success stop and tell player to review in panel.',
+    description:'Advanced legacy JSON tool; prefer SilverCoreDraftAbility or SilverCoreDraftOutcome. Only after a player sends Prepare proposal from the panel. Read SilverCoreState if needed. Draft one proposal for human approval, NEVER execute it. JSON: {type:IMPROVISE|ABILITY_DRAFT|OUTCOME,title,rationale}. IMPROVISE adds actor,round,actionIndex,target,definition (full alpha.2 ability schema; proficiency 0, power <=3, <=3 hits, no cooldown, known statuses; exact target token). ABILITY_DRAFT adds definition only, for reusable library review. OUTCOME adds actor,round,actionIndex,target (living opponent),outcome ESCAPED (party escapes)|SURRENDERED (party yields)|ENEMY_SURRENDERED|NEGOTIATED,mpCost,requirements (condition tree; e.g. {subject:SOURCE,metric:HP_PERCENT,op:LTE,value:40}). Outcomes consume a living ally turn; engine checks conditions, player approves. For a new temporary mechanic express it as an IMPROVISE ability using existing effects. No arbitrary stat edits, actor spawning, scripting, campaign writes, or hidden action. Full ability fields: id,name,kind,power,mpCost,proficiency; DAMAGE category,form,element,range,hits; STATUS targetSide,range,spell,effects; optional targetMode,maxTargets,requirements,powerModifiers,effects. On success stop and tell player to review in panel.',
     parameters:schema({proposalJson:{type:'string',maxLength:12000}},['proposalJson']),
     shouldRegister:()=>Boolean(current()&&!current().battle.state().outcome),action:asJSON(args=>propose(current(),args)),stealth:false,
   });

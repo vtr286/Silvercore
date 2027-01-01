@@ -53,3 +53,17 @@ export function writeAbilityLibrary(storage,scope,items){
  const valid=parseAbilityLibrary(JSON.stringify(items));storage.setItem(libraryKey(scope),JSON.stringify(valid));return valid;
 }
 export function describeAbility(a){return abilityHelp(verifyTemplate(a));}
+
+export function listAbilityLibraries(storage){
+ const prefix='silvercore.abilities.v1:',names=[];
+ for(let i=0;i<(storage.length??0);i++){const k=storage.key(i);if(k?.startsWith(prefix))try{names.push(decodeURIComponent(k.slice(prefix.length)))}catch{}}
+ return names.sort();
+}
+export function mergeAbilityLibrary(storage,scope,items,{replace=false}={}){
+ const existing=readAbilityLibrary(storage,scope),map=new Map(existing.map(a=>[a.id,a]));
+ for(const a of parseAbilityLibrary(JSON.stringify(items))){
+  if(map.has(a.id)&&JSON.stringify(map.get(a.id))!==JSON.stringify(a)&&!replace)throw new Error('Ability ID already exists with different mechanics: '+a.id+'. Use individual replace after review.');
+  map.set(a.id,a);
+ }
+ return writeAbilityLibrary(storage,scope,[...map.values()]);
+}

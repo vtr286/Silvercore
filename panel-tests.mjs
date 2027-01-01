@@ -232,6 +232,17 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  vclick('Approve & execute');let ended=await state();assert.equal(ended.state.outcome,'ESCAPED');assert.equal(ended.state.actions,1);assert.equal(ended.state.actors.find(a=>a.id==='V').mp,11);
  proposalSave=ctx.chatMetadata.silvercore_sandbox_v1;assert.equal(replaySave(proposalSave,proposalSave.key).battle.state().outcome,'ESCAPED');
  vclick('Prepare final narration');sendPrepared();assert.equal((await act(1,'V','attack','E1')).code,'REVIEW_OR_DIALOGUE');
+ // Alpha.5: structured proposal and validation retry limit, no cursor supplied by the model.
+ ctx.chatId='six';emit('chat');push('START new');assert.ok((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok);
+ reopen();vclick('GM');vclick('Prepare proposal');sendPrepared();await state();
+ const structured={type:'ABILITY_DRAFT',title:'Arcane Reversal',rationale:'Siphon mana',kind:'DAMAGE',category:'MAGICAL',power:.8,mpCost:3,cooldown:2,effects:[{operation:'DRAIN_MP',condition:'ON_DAMAGE',flat:5}]};
+ assert.ok((await call('SilverCoreDraftAbility',structured)).ok);
+ fieldVisible('Ability library name (optional for single use)','Alpha5 library');vclick('Save ability to library');assert.match(storage.get('silvercore.abilities.v1:Alpha5%20library'),/DRAIN_MP/);assert.equal((await state()).state.actions,0);
+ vclick('Prepare proposal');sendPrepared();await state();
+ assert.equal((await call('SilverCoreDraftAbility',{...structured,category:'NO'})).attemptsRemaining,1);
+ assert.equal((await call('SilverCoreDraftAbility',{...structured,category:'NO'})).attemptsRemaining,0);
+ assert.equal((await call('SilverCoreDraftAbility',structured)).code,'PROPOSAL_RETRY_LIMIT');
+ assert.equal((await state()).state.actions,0);
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);

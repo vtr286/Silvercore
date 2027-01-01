@@ -1,3 +1,57 @@
+SILVERCORE 0.6.0-alpha.5 — GM RELIABILITY / PARTY PROFILES
+=========================================================
+Sandbox-only. Install as usual: back up existing extension and chat saves,
+replace files in the SilverCore extension with this package, refresh
+SillyTavern, verify version via SilverCoreState DEBUG. Keep one version.
+
+GM PROPOSALS
+* Prepare proposal now directs the GM to SilverCoreDraftAbility or
+  SilverCoreDraftOutcome. Structured enums and effect fields are exposed;
+  actor, round and action index come from the validated current request.
+  The original canonical proposal validator and human approval still apply.
+  The legacy JSON tool remains for advanced use.
+* Two invalid mechanical attempts per prepared request are allowed; after
+  that the engine rejects further proposals until a fresh request. Sync
+  requests do not count as validation failures. The model may still call
+  repeatedly, but receives STOP instructions; no combat state changes.
+* Outcome requirements are displayed as readable text. Speaker identity
+  is still narrative; the active ally spends the turn.
+* Try Shield Feint and Arcane Reversal through ordinary natural language.
+  Review the proposal, including its effects, before approval or saving.
+  Do not assume the model preserved all requested mechanics.
+
+STUDIO / PARTY PROFILES
+* New encounter > Party > Party profiles. Save a named profile with the
+  draft's starting HP/MP, stats, abilities, rows, formation and control.
+  Load a profile into a new draft; enemies remain unchanged. Review it
+  before Start encounter. Profile loading is NOT a campaign update.
+* Use current encounter starting party copies the original starting
+  loadout (not current injured HP/MP) from an active encounter into the
+  draft. Save the profile, then cancel to return to the existing battle.
+  Profiles are local to the same browser/origin, with explicit replacement
+  and deletion. Encounter JSON remains portable backup/export.
+
+ABILITY LIBRARY
+* Choose saved library lists local names. The last selected/saved library
+  is automatically loaded for subsequent Studio drafts.
+* Save current library now merges and rejects conflicting ability IDs.
+  Save <ability> explicitly saves/replaces that one template; other saved
+  abilities are preserved. Delete <ability> confirms removal from draft
+  and named library. Actor copies remain independent.
+* Older libraries are compatible; choose the old name once to activate
+  automatic loading. Back up the JSON before updating.
+
+VALIDATION
+101 automated tests passed, including mocked structured proposal,
+retry limit, library preservation, starting-party profiles and seeded
+Shield Feint regression (5 damage, 63.88 roll). Live Gemma/SillyTavern
+cooperation and visual layout require testing. No new combat math,
+campaign integration, scripted phases, or automatic persistent party
+progression. Advanced compound condition trees remain available through
+the graphical designer or legacy JSON, not the simplified tool schema.
+
+Earlier release documentation follows; newer instructions take precedence.
+=========================================================
 SILVERCORE 0.6.0-alpha.4 — GM INTEGRATION FOUNDATION
 ===================================================
 Sandbox only. Back up extension and chat saves. Replace the extension

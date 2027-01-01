@@ -1,7 +1,8 @@
+import {profiles,saveProfile,deleteProfile} from './profiles.js';
 import {mountAbilityDesigner} from './designer.js';
 import {getScenario,SCENARIO_IDS} from './scenarios.js';
 import {BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS,generateEncounter,makeSeed} from './generator.js';
-import {builtInAbilities,describeAbility,instantiateAbility,parseAbilityLibrary,readAbilityLibrary,writeAbilityLibrary,verifyTemplate} from './abilities.js';
+import {builtInAbilities,describeAbility,instantiateAbility,parseAbilityLibrary,readAbilityLibrary,writeAbilityLibrary,verifyTemplate,listAbilityLibraries,mergeAbilityLibrary} from './abilities.js';
 import {BESTIARY} from './bestiary.js';
 import {parseIdentities,parseBestiary,readBestiary,writeBestiary,templateFromActor} from './identity.js';
 import {blankActor,blankAbility,validateCustom,parseConfig,MAX_ACTORS_PER_SIDE} from './encounter.js';
@@ -12,7 +13,8 @@ export function createEditor(host,origin,callbacks){
  let draft=getScenario('STATUS'),mode='FULL_PARTY',picked=new Set(),pending=new Map(),expanded=new Set(),notice='',jsonOpen=true;
  let campaign='',namedRaw='[]',bestiaryRaw='[]',selectedTemplate=BESTIARY[0].id,customName='',customSpecies='',customLore='',customLevel=0,customOpen=true,bestiaryOpen=true;
  let studioTab='Encounter',transferRaw='';
- let abilityLibraryOpen=true,abilityScope='',abilityRaw='[]',customAbilities=[],chosenAbilities=new Map();
+ let abilityLibraryOpen=true,abilityScope='',abilityRaw='[]',customAbilities=[],chosenAbilities=new Map(),profileName='';
+ try{abilityScope=window.localStorage.getItem('silvercore.last-library')??'';if(abilityScope){customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);}}catch(e){notice='Library could not auto-load: '+e.message;}
  let generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',level:1,count:0,seed:''},preview=null;
  const rerender=()=>render();
  const field=(title,value,set,options)=>{const label=el('label','sc-edit-field');label.append(el('span','',title));
@@ -29,6 +31,8 @@ export function createEditor(host,origin,callbacks){
  const report=(msg)=>{notice=msg;message.textContent=msg;message.hidden=!msg};
  const control=()=>({mode,companionIds:mode==='HYBRID'?draft.actors.filter(a=>a.side==='ALLY'&&!a.player&&picked.has(a)).map(a=>a.id):[]});
  const verify=()=>{if(pending.size)throw new Error('Fix invalid JSON fields before continuing.');return validateCustom(draft,control())};
+ const loadLibrary=()=>{customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);window.localStorage.setItem('silvercore.last-library',abilityScope.trim());};
+ const mergeLibrary=(items,replace=false)=>{customAbilities=mergeAbilityLibrary(window.localStorage,abilityScope,items,{replace});abilityRaw=JSON.stringify(customAbilities,null,2);window.localStorage.setItem('silvercore.last-library',abilityScope.trim());};
  const clearRoster=()=>{picked.clear();pending.clear();expanded.clear();chosenAbilities.clear()};
  let message;
  function render(){
@@ -107,15 +111,26 @@ export function createEditor(host,origin,callbacks){
         if(current.some(x=>x.id===next.id&&x.id!==original.id))throw new Error('Duplicate ability ID.');
         customAbilities=parseAbilityLibrary(JSON.stringify(current.map(x=>x.id===original.id?next:x)));abilityRaw=JSON.stringify(customAbilities,null,2);notice='Library draft updated. Existing actor copies are unchanged.';render();
       }});
-    }catch(e){report(e.message)}}));libraryList.append(row);
+    }catch(e){report(e.message)}}));row.append(btn('Save '+b.name,()=>{try{const existing=readAbilityLibrary(window.localStorage,abilityScope).find(x=>x.id===b.id);if(existing&&!window.confirm('Replace saved '+b.name+'?'))return;mergeAbilityLibrary(window.localStorage,abilityScope,[b],{replace:!!existing});window.localStorage.setItem('silvercore.last-library',abilityScope.trim());notice='Individual ability saved.';render()}catch(e){report(e.message)}}),btn('Delete '+b.name,()=>{try{const remaining=parseAbilityLibrary(abilityRaw).filter(x=>x.id!==b.id);if(!window.confirm('Remove '+b.name+' from draft and named library, if saved? Actor copies remain unchanged.'))return;if(abilityScope.trim()){const saved=readAbilityLibrary(window.localStorage,abilityScope);if(saved.some(x=>x.id===b.id))writeAbilityLibrary(window.localStorage,abilityScope,saved.filter(x=>x.id!==b.id));}customAbilities=remaining;abilityRaw=JSON.stringify(customAbilities,null,2);notice='Ability removed.';render()}catch(e){report(e.message)}}));libraryList.append(row);
   }
   library.append(libraryList);
   const libText=el('textarea','sc-edit-json');libText.rows=8;libText.value=abilityRaw;libText.setAttribute('aria-label','Ability library JSON');libText.addEventListener('input',()=>abilityRaw=libText.value);const libJSON=el('details','sc-details');libJSON.append(el('summary','','Advanced library JSON'),libText);
   const libActions=el('div','sc-editor-toolbar');
-  libActions.append(btn('Load ability library',()=>{try{customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);notice='Ability library loaded.';render()}catch(e){report(e.message)}}),btn('Validate and use ability JSON',()=>{try{customAbilities=parseAbilityLibrary(abilityRaw);abilityRaw=JSON.stringify(customAbilities,null,2);notice=customAbilities.length+' custom abilities available in actor editors.';render()}catch(e){report(e.message)}}),btn('Save ability library JSON',()=>{try{const next=parseAbilityLibrary(abilityRaw);if(!window.confirm('Replace the named ability library on this browser?'))return;customAbilities=writeAbilityLibrary(window.localStorage,abilityScope,next);abilityRaw=JSON.stringify(customAbilities,null,2);notice='Ability library saved locally.';render()}catch(e){report(e.message)}}),btn('Copy built-in definitions into JSON',()=>{if(!window.confirm('Replace the current ability JSON text with the 20 built-in examples?'))return;abilityRaw=JSON.stringify(builtInAbilities(),null,2);render()}));
+  libActions.append(btn('Load ability library',()=>{try{loadLibrary();notice='Ability library loaded.';render()}catch(e){report(e.message)}}),btn('Validate and use ability JSON',()=>{try{customAbilities=parseAbilityLibrary(abilityRaw);abilityRaw=JSON.stringify(customAbilities,null,2);notice=customAbilities.length+' custom abilities available in actor editors.';render()}catch(e){report(e.message)}}),btn('Save ability library JSON',()=>{try{const next=parseAbilityLibrary(abilityRaw);if(!window.confirm('Merge this draft into the named library? Existing different definitions are protected.'))return;mergeLibrary(next);notice='Ability library saved locally.';render()}catch(e){report(e.message)}}),btn('Copy built-in definitions into JSON',()=>{if(!window.confirm('Replace the current ability JSON text with the 20 built-in examples?'))return;abilityRaw=JSON.stringify(builtInAbilities(),null,2);render()}));
   libJSON.append(libActions,el('p','sc-hint','Export: copy JSON after loading. Import: paste JSON then validate or save. Each actor has its own ability proficiency. Existing ability IDs are never replaced automatically.'));
-  library.append(btn('Load saved library',()=>{try{customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);notice='Ability library loaded.';render()}catch(e){report(e.message)}}),btn('Save current library',()=>{try{const next=parseAbilityLibrary(abilityRaw);if(!window.confirm('Replace the named ability library on this browser?'))return;customAbilities=writeAbilityLibrary(window.localStorage,abilityScope,next);abilityRaw=JSON.stringify(customAbilities,null,2);notice='Ability library saved locally.';render()}catch(e){report(e.message)}}),libJSON);
+  library.append(btn('Load saved library',()=>{try{loadLibrary();notice='Ability library loaded.';render()}catch(e){report(e.message)}}),btn('Save current library',()=>{try{const next=parseAbilityLibrary(abilityRaw);if(!window.confirm('Merge this draft into the named library? Existing different definitions are protected.'))return;mergeLibrary(next);notice='Ability library saved locally.';render()}catch(e){report(e.message)}}),libJSON);
   panes.Abilities.append(library);
+  const names=listAbilityLibraries(window.localStorage);
+  if(names.length)library.append(field('Choose saved library',names.includes(abilityScope)?abilityScope:'',v=>{if(!v)return;if(!window.confirm('Load this library? Unsaved library draft changes will be discarded.'))return;abilityScope=v;try{loadLibrary();notice='Ability library loaded.';render()}catch(e){report(e.message)}},['',...names]));
+  const profile=el('details','sc-details');profile.open=true;profile.append(el('summary','','Party profiles'),el('p','sc-hint','Save starting HP/MP, stats, abilities and control settings. Loading replaces allies only, not enemies or active combat.'),field('Party profile name',profileName,v=>profileName=v));
+  let saved=[];try{saved=profiles(window.localStorage)}catch(e){profile.append(el('p','sc-hint',e.message))}
+  profile.append(btn('Save party profile',()=>{try{if(pending.size)throw new Error('Fix invalid JSON fields first.');const name=profileName.trim();if(saved.some(x=>x.name===name)&&!window.confirm('Replace this party profile?'))return;
+    saveProfile(window.localStorage,{name,actors:copy(draft.actors.filter(a=>a.side==='ALLY')),formation:draft.formation,control:control()});notice='Party profile saved.';render()}catch(e){report(e.message)}}));
+  for(const p of saved){const r=el('div','sc-editor-toolbar');r.append(el('strong','',p.name),btn('Load '+p.name,()=>{try{if(!window.confirm('Replace draft allies with '+p.name+'?'))return;
+    const updated={...draft,formation:p.formation,actors:[...copy(p.actors),...draft.actors.filter(a=>a.side==='ENEMY')]};validateCustom(updated,p.control);draft=updated;mode=p.control.mode;clearRoster();for(const a of draft.actors)if(p.control.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party profile loaded.';render()}catch(e){report(e.message)}}),btn('Delete '+p.name,()=>{if(window.confirm('Delete this saved profile?')){try{deleteProfile(window.localStorage,p.name);render()}catch(e){report(e.message)}}}));profile.append(r);}
+  if(origin.setup){profile.append(btn('Use current encounter starting party',()=>{try{if(!window.confirm('Copy the current encounter’s original starting allies (not current combat HP/MP)?'))return;
+    const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);const next={...draft,formation:cfg.formation,actors:[...copy(cfg.actors.filter(a=>a.side==='ALLY')),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};validateCustom(next,c);draft=next;mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);notice='Original party loadout copied.';render()}catch(e){report(e.message)}}));}
+  panes.Party.append(profile);
   const templates=[...builtInAbilities().map(x=>({key:'Built-in · '+x.name+' ('+x.id+')',ability:x})),...customAbilities.map(x=>({key:'Custom · '+x.name+' ('+x.id+')',ability:x}))];
   for(const side of ['ALLY','ENEMY']){
    const group=el('section','sc-editor-group'),head=el('div','sc-editor-toolbar');const units=draft.actors.filter(a=>a.side===side);
