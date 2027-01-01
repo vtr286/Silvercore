@@ -235,3 +235,16 @@
 @container silvercore (max-width:300px){
  #silvercore-panel-root .sc-roster-membership{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Unified Characters: fielded snapshot summary, then compact saved-character rows. */
+#silvercore-panel-root .sc-fielded{border:1px solid var(--sc-line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;min-width:0}
+#silvercore-panel-root .sc-fielded-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(75px,100px) auto;gap:6px;align-items:center;border-top:1px solid var(--sc-line);padding:4px 0}
+#silvercore-panel-root .sc-fielded-row .sc-edit-field{overflow-wrap:anywhere}
+#silvercore-panel-root .sc-character-row .sc-library-actions{align-items:flex-start}
+#silvercore-panel-root .sc-character-manage{min-width:0;max-width:100%}
+#silvercore-panel-root .sc-character-manage summary{cursor:pointer;font-size:12px;padding:7px 8px;border:1px solid var(--sc-line);border-radius:6px;list-style:none}
+#silvercore-panel-root .sc-character-manage[open] .sc-library-actions{flex-wrap:wrap;max-width:150px;padding-top:5px}
+@container silvercore (max-width:430px){
+ #silvercore-panel-root .sc-fielded-row{grid-template-columns:minmax(0,1fr) minmax(75px,100px)}
+ #silvercore-panel-root .sc-fielded-row .sc-library-actions{grid-column:1/-1}
+}

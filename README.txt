@@ -1,3 +1,54 @@
+SILVERCORE 0.7.0-alpha.2 — UNIFIED CHARACTERS & FIELDING
+=====================================================
+Standalone, campaign-agnostic. No campaign writes or automatic combat
+synchronization. Back up your prior extension folder, exported libraries,
+roster JSON and chat JSONL; replace the SilverCore folder and refresh.
+
+STUDIO > CHARACTERS
+* Party and Roster are now a single tab. The Fielded party section contains
+  actual encounter draft snapshots. Field or withdraw saved characters
+  directly below; choose primary, row, formation and control. Clear fielded
+  party removes all draft allies only. A draft can be temporarily empty,
+  but Validate / Start require a legal encounter. HYBRID needs at least one
+  controlled non-primary companion.
+* Create character groups with any label (e.g. Main Story or Sandbox).
+  Search by name, ID, class or group, or use the group filter. Same-named
+  characters may belong to different groups and have separate stable IDs.
+* Manage > Lock protects a saved character against edits, deletion and
+  replacement by an imported backup. Manage > Unlock explicitly removes
+  protection. Locks and groups persist in the existing registry key.
+  Old alpha.1 entries load as unlocked and ungrouped without losing data;
+  the new fields are stored on the next explicit save.
+* Manage > Duplicate opens an independent, unlocked copy in the character
+  editor; change name/group and Save. Source skills, stats, progression
+  and resource values are copied. Source record is unchanged.
+* Fielding deep-copies a character's saved stats, HP/MP and abilities.
+  Locked characters may be fielded, but combat and temporary snapshot
+  changes do not modify saved records. Fielded copies do not automatically
+  refresh when the registry changes: withdraw and re-field, or Load lineup.
+* Save lineup saves references to all currently fielded registered character
+  IDs, plus control/formation. Temporary allies cannot be included until
+  registered; encounter-only changes to registered snapshots are not saved.
+  Existing saved parties remain available under Saved lineups, including
+  reserves. Loading replaces draft allies; enemies remain.
+* Register current draft party imports new character copies from the draft
+  (optional group) with level 1 / EXP 0 and immediately fields the new
+  registered copies. This intentionally creates NEW records, not an update
+  to existing registered characters.
+* Legacy profiles & previous encounter retains saved old party profiles,
+  original starting-party and current-condition carry-over controls.
+* Advanced encounter-only overrides retains temporary guest actors and
+  per-encounter edits to a snapshot. It is collapsed by default and never
+  updates saved characters or bypasses persistent locks.
+* Registry backup / import continues to export and validate the roster.
+  Import cannot replace or remove a currently locked record unless it is
+  first explicitly unlocked. Storage remains browser-local.
+
+All encounters are still sandbox encounters. Post-combat synchronization,
+automatic leveling and inventory are not implemented yet. Registry locks
+are application-level safeguards, not security against manually editing
+browser storage. Existing combat mechanics and journals are unchanged.
+
 SILVERCORE 0.7.0-alpha.1 — PERSISTENT CHARACTER REGISTRY
 ======================================================
 Standalone, campaign-agnostic character infrastructure. This is still an

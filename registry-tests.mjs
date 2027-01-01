@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {REGISTRY_KEY,emptyRegistry,readRegistry,writeRegistry,parseRegistry,newCharacter,newParty,putCharacter,putParty,deleteCharacter,deleteParty,registerDraftParty,snapshotParty,validateRegistry} from './registry.js';
+import {REGISTRY_KEY,emptyRegistry,readRegistry,writeRegistry,parseRegistry,newCharacter,newParty,putCharacter,putParty,deleteCharacter,deleteParty,registerDraftParty,snapshotParty,validateRegistry,setCharacterLock,duplicateCharacter,fieldCharacter,saveFieldedLineup} from './registry.js';
 import {getScenario} from './scenarios.js';
 import {validateCustom} from './encounter.js';
 const store=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)}};
@@ -70,4 +70,39 @@ test('combat actions using a persistent-party snapshot cannot mutate stored char
  const action=initial.nextAbilities.find(a=>a.targets.length>0);
  assert.ok(action);const result=battle.act({round:initial.round,actor:initial.next,ability:action.id,target:action.targets[0]});
  assert.equal(result.ok,true);assert.equal(storage.getItem(REGISTRY_KEY),before);assert.deepEqual(saved,readRegistry(storage));
+});
+
+test('alpha.1 records migrate without loss; group and lock are defaulted',()=>{
+ const {registry:r}=registered(),legacy=structuredClone(r);
+ for(const c of legacy.characters){delete c.group;delete c.locked}
+ const next=parseRegistry(JSON.stringify(legacy));assert.deepEqual(next,r);
+});
+test('locked characters survive all normal mutation and restore paths; unlock must be explicit',()=>{
+ const s=store(),{registry:r}=registered(),saved=writeRegistry(s,r,0),id=saved.characters[0].id;
+ const locked=setCharacterLock(s,id,true,saved.revision),c=locked.characters[0],before=s.getItem(REGISTRY_KEY);
+ assert.equal(c.locked,true);assert.equal(c.revision,2);
+ assert.throws(()=>putCharacter(locked,{...c,actor:{...c.actor,hp:1}}),/Unlock/);
+ assert.throws(()=>deleteCharacter(locked,id),/Unlock/);
+ assert.throws(()=>writeRegistry(s,saved,locked.revision),/Locked character/);
+ assert.throws(()=>writeRegistry(s,{...locked,characters:locked.characters.map(x=>x.id===id?{...x,locked:false}:x)},locked.revision),/Locked character/);
+ assert.equal(s.getItem(REGISTRY_KEY),before);
+ const copy=duplicateCharacter(locked,id);assert.notEqual(copy.id,id);assert.equal(copy.locked,false);assert.equal(copy.level,c.level);assert.deepEqual(copy.actor.abilities,c.actor.abilities);copy.actor.abilities[0].power=0.1;assert.notEqual(c.actor.abilities[0].power,0.1);
+ const withCopy=writeRegistry(s,putCharacter(locked,copy),locked.revision);
+ assert.equal(withCopy.characters[0].locked,true);
+ const unlocked=setCharacterLock(s,id,false,withCopy.revision);assert.equal(unlocked.characters[0].locked,false);assert.equal(unlocked.characters[0].revision,3);
+ assert.throws(()=>setCharacterLock(s,id,true,withCopy.revision),/changed/);
+});
+test('fielding locked and unlocked copies is independent and supports new saved lineups',()=>{
+ const s=store(),{registry:r}=registered(),a=writeRegistry(s,r,0),id=a.characters[0].id;
+ const locked=setCharacterLock(s,id,true,a.revision),copy=duplicateCharacter(locked,id);
+ copy.actor.name='V';copy.group='Sandbox';
+ const saved=writeRegistry(s,putCharacter(locked,copy),locked.revision),original=structuredClone(saved),cfg=fixture();cfg.actors=cfg.actors.filter(a=>a.side==='ENEMY');
+ let next=fieldCharacter(saved,id,cfg);assert.equal(next.actors.find(x=>x.id===id).player,true);
+ next=fieldCharacter(saved,copy.id,next);assert.equal(next.actors.find(x=>x.id===copy.id).player,false);
+ assert.throws(()=>fieldCharacter(saved,id,next),/already fielded/);
+ next.actors.find(x=>x.id===id).hp=1;assert.deepEqual(saved,original);
+ const line=saveFieldedLineup(saved,next,ctrl,'Sandbox lineup'),party=line.parties.at(-1);
+ assert.deepEqual(party.active,[id,copy.id]);assert.equal(snapshotParty(line,party.id,next).config.actors.find(x=>x.id===id).hp,saved.characters[0].actor.hp);
+ assert.deepEqual(readRegistry(s),original);
+ assert.throws(()=>saveFieldedLineup(saved,fixture(),ctrl,'Invalid'),/temporary allies/);
 });

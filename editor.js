@@ -1,3 +1,4 @@
+import {fieldCharacter} from './registry.js';
 import {renderRoster} from './registry-ui.js';
 import {profiles,saveProfile,deleteProfile} from './profiles.js';
 import {encounterSetups,saveSetup,deleteSetup} from './setups.js';
@@ -14,7 +15,7 @@ const copy=o=>structuredClone(o);
 export function createEditor(host,origin,callbacks){
  let draft=getScenario('STATUS'),mode='FULL_PARTY',picked=new Set(),pending=new Map(),expanded=new Set(),notice='',jsonOpen=true;
  let campaign='',namedRaw='[]',bestiaryRaw='[]',selectedTemplate=BESTIARY[0].id,customName='',customSpecies='',customLore='',customLevel=0,customOpen=true,bestiaryOpen=true;
- let studioTab='Encounter',transferRaw='',setupsOpen=false;const rosterUI={};
+ let studioTab='Encounter',transferRaw='',setupsOpen=false;const rosterUI={};let legacyOpen=false,overridesOpen=false;
  let abilityLibraryOpen=true,abilityScope='',abilitySearch='',abilityRaw='[]',customAbilities=[],chosenAbilities=new Map(),profileName='',setupName='';
  try{abilityScope=window.localStorage.getItem('silvercore.last-library')??'';if(abilityScope){customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);}}catch(e){notice='Library could not auto-load: '+e.message;}
  let freshCombatForGenerator=true,generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',scaling:'ADAPTIVE',curve:{...DEFAULT_CURVE},level:1,count:0,seed:''},preview=null;
@@ -41,7 +42,7 @@ export function createEditor(host,origin,callbacks){
  function render(){
   host.replaceChildren();
   const panes={},nav=el('nav','sc-nav sc-studio-nav');nav.setAttribute('aria-label','Studio sections');
-  for(const name of ['Encounter','Party','Roster','Enemies','Abilities','Bestiary','JSON']){
+  for(const name of ['Encounter','Characters','Enemies','Abilities','Bestiary','JSON']){
     const b=btn(name,()=>{studioTab=name;render()},'sc-tab');b.setAttribute('aria-pressed',String(studioTab===name));nav.append(b);
     const pane=el('section','sc-studio-pane');pane.hidden=studioTab!==name;panes[name]=pane;
   }
@@ -61,7 +62,7 @@ export function createEditor(host,origin,callbacks){
   seedButtons.append(btn('Fresh combat seed',()=>{draft.combatSeed=makeSeed();notice='New combat seed selected; stored with the encounter.';render()}),btn('Use fixed default seed',()=>{delete draft.combatSeed;notice='Fixed default combat seed selected.';render()}));
   panes.Encounter.append(basics,seedButtons);
   const generate=el('details','sc-details sc-generator');generate.open=generatorOpen;generate.addEventListener('toggle',()=>generatorOpen=generate.open);
-  generate.append(el('summary','','Generate encounter'),el('p','sc-hint','Uses the draft party exactly as entered. Edit HP/MP, stats and abilities in the Party tab first. Choose the environment and difficulty; the GM decides whether combat fits the story.'));
+  generate.append(el('summary','','Generate encounter'),el('p','sc-hint','Uses the draft party exactly as entered. Edit HP/MP, stats and abilities in Characters first. Choose the environment and difficulty; the GM decides whether combat fits the story.'));
   const genFields=el('div','sc-edit-grid');
   genFields.append(field('Environment',gen.biome,v=>gen.biome=v,BIOMES),field('Local terrain',gen.terrain,v=>gen.terrain=v,TERRAIN),field('Condition',gen.condition,v=>gen.condition=v,CONDITIONS),field('Time',gen.time,v=>gen.time=v,TIMES),field('Boss composition (BOSS only)',gen.bossComposition,v=>gen.bossComposition=v,BOSS_COMPOSITIONS),field('Enemy family',gen.family,v=>gen.family=v,FAMILIES),field('Difficulty',gen.difficulty,v=>gen.difficulty=v,DIFFICULTIES),field('Party level (1–100)',gen.level,v=>gen.level=v),field('Enemy count (0 = Auto)',gen.count,v=>gen.count=v),field('Seed (blank = random)',gen.seed,v=>gen.seed=v));
   genFields.append(field('Enemy scaling',gen.scaling,v=>{gen.scaling=v;render()},SCALING_MODES));
@@ -159,7 +160,7 @@ export function createEditor(host,origin,callbacks){
   panes.Abilities.append(library);
   const names=listAbilityLibraries(window.localStorage);
   if(names.length)libraryFields.append(field('Choose saved library',names.includes(abilityScope)?abilityScope:'',v=>{if(!v)return;if(!window.confirm('Load this library? Unsaved library draft changes will be discarded.'))return;abilityScope=v;try{loadLibrary();notice='Ability library loaded.';render()}catch(e){report(e.message)}},['',...names]));
-  const profile=el('details','sc-details');profile.open=true;profile.append(el('summary','','Party profiles'),el('p','sc-hint','Save starting HP/MP, stats, abilities and control settings. Loading replaces allies only, not enemies or active combat.'),field('Party profile name',profileName,v=>profileName=v));
+  const profile=el('details','sc-details');profile.open=legacyOpen;profile.addEventListener('toggle',()=>legacyOpen=profile.open);profile.append(el('summary','','Legacy profiles & previous encounter'),el('p','sc-hint','Save starting HP/MP, stats, abilities and control settings. Loading replaces allies only, not enemies or active combat.'),field('Party profile name',profileName,v=>profileName=v));
   let saved=[];try{saved=profiles(window.localStorage)}catch(e){profile.append(el('p','sc-hint',e.message))}
   profile.append(btn('Save party profile',()=>{try{if(pending.size)throw new Error('Fix invalid JSON fields first.');const name=profileName.trim();if(saved.some(x=>x.name===name)&&!window.confirm('Replace this party profile?'))return;
     saveProfile(window.localStorage,{name,actors:copy(draft.actors.filter(a=>a.side==='ALLY')),formation:draft.formation,control:control()});notice='Party profile saved.';render()}catch(e){report(e.message)}}));
@@ -173,14 +174,26 @@ export function createEditor(host,origin,callbacks){
     const next={...draft,formation:cfg.formation,actors:[...copyPartyCondition(cfg,origin.partyCondition),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};
     validateCustom(next,c);draft=next;mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party copied with current HP/MP. Review before starting.';render()
   }catch(e){report(e.message)}}));}
-  panes.Party.append(profile);
   const templates=[...builtInAbilities().map(x=>({key:'Built-in · '+x.name+' ('+x.id+')',ability:x})),...customAbilities.map(x=>({key:'Custom · '+x.name+' ('+x.id+')',ability:x}))];
-  if(studioTab==='Roster')renderRoster(panes.Roster,{state:rosterUI,storage:window.localStorage,field,checkbox,render,report,host,templates,draft,control,verify,loadParty:next=>{
-    loadSetup(next.config,next.control);studioTab='Party';notice='Persistent party copied into encounter draft. Registry unchanged.';render();
-  }});
+  const ensureClean=()=>{if(pending.size)throw new Error('Fix invalid JSON fields before replacing the draft.');};
+  const getAlly=id=>{const a=draft.actors.find(x=>x.side==='ALLY'&&x.id===id);if(!a)throw new Error('Ally is no longer fielded.');return a};
+  const withdrawMember=(id,rerender=true)=>{const a=getAlly(id);draft.actors=draft.actors.filter(x=>x!==a);picked.delete(a);expanded.delete(a);chosenAbilities.delete(a);pending.delete(a);for(const b of a.abilities){pending.delete(b);expanded.delete(b)};const remaining=draft.actors.filter(x=>x.side==='ALLY');if(remaining.length&&!remaining.some(x=>x.player)){remaining[0].player=true;picked.delete(remaining[0])}preview=null;if(rerender)render()};
+  if(studioTab==='Characters')renderRoster(panes.Characters,{state:rosterUI,storage:window.localStorage,field,checkbox,render,report,host,templates,draft,control,verify,ensureClean,
+    loadParty:next=>{loadSetup(next.config,next.control);notice='Saved lineup copied into encounter draft. Registry unchanged.';render()},
+    fieldMember:(registry,id)=>{const next=fieldCharacter(registry,id,draft);draft.actors.push(next.actors.at(-1));preview=null;notice='Character fielded as a separate combat snapshot.';render()},
+    withdrawMember,
+    clearMembers:()=>{for(const a of draft.actors.filter(a=>a.side==='ALLY'))withdrawMember(a.id,false);notice='Fielded party cleared. Saved characters unchanged.';render()},
+    setPrimary:id=>{const a=getAlly(id);draft.actors.forEach(x=>x.player=x===a);picked.delete(a);preview=null;render()},
+    setFormation:v=>{draft.formation=v;preview=null;render()},
+    setMode:v=>{mode=v;preview=null;render()},
+    setRow:(id,v)=>{getAlly(id).row=v;preview=null;render()},
+    setCompanion:(id,v)=>{const a=getAlly(id);v?picked.add(a):picked.delete(a);render()}
+  });
+  const rosterEditing=!!(rosterUI.char||rosterUI.party);
+  if(!rosterEditing)panes.Characters.append(profile);
   for(const side of ['ALLY','ENEMY']){
    const group=el('section','sc-editor-group'),head=el('div','sc-editor-toolbar');const units=draft.actors.filter(a=>a.side===side);
-   head.append(el('strong','',side==='ALLY'?'Party ('+units.length+')':'Enemies ('+units.length+')'));
+   head.append(el('strong','',side==='ALLY'?'Temporary encounter snapshots ('+units.length+')':'Enemies ('+units.length+')'));
    const add=btn(side==='ALLY'?'Add ally':'Add enemy',()=>{const unit=blankActor(side,draft.actors);draft.actors.push(unit);expanded.add(unit);render()});add.disabled=units.length>=MAX_ACTORS_PER_SIDE;head.append(add);group.append(head);
    for(const a of units){
     const card=el('details','sc-editor-actor');card.open=expanded.has(a);card.addEventListener('toggle',()=>card.open?expanded.add(a):expanded.delete(a));
@@ -221,17 +234,17 @@ export function createEditor(host,origin,callbacks){
       if(b.targetMode==='SELECTED')fields.append(field('Maximum selected targets',b.maxTargets??2,v=>b.maxTargets=v));
       raw.append(fields,advanced('Requirements (JSON condition or null)',b,'requirements',null,'optional'));if(b.kind!=='STATUS')raw.append(advanced('Conditional power modifiers (JSON array)',b,'powerModifiers',[],'array'));raw.append(advanced('Effects (JSON array; status, resource or removal)',b,'effects',[],'array'));section.append(raw,btn('Save ability to library',()=>{try{if(pending.has(b))throw new Error('Fix invalid effect JSON.');const template=verifyTemplate({...b,proficiency:0});const entries=readAbilityLibrary(window.localStorage,abilityScope);if(entries.some(x=>x.id===template.id))throw new Error('Ability ID already exists. Edit library JSON to replace.');if(!window.confirm('Save this definition to '+abilityScope+'?'))return;entries.push(template);const combined=mergeAbilityDefinitions(parseAbilityLibrary(abilityRaw),entries);writeAbilityLibrary(window.localStorage,abilityScope,entries);customAbilities=combined;try{window.localStorage.setItem('silvercore.last-library',abilityScope.trim());}catch{}abilityRaw=JSON.stringify(customAbilities,null,2);abilityLibraryOpen=true;notice='Ability saved to library without character proficiency.';render()}catch(e){report(e.message)}}),btn('Remove ability',()=>{a.abilities=a.abilities.filter(x=>x!==b);pending.delete(b);render()}));card.append(section);
     }
-    card.append(btn('Remove character',()=>{draft.actors=draft.actors.filter(x=>x!==a);picked.delete(a);pending.delete(a);for(const b of a.abilities)pending.delete(b);render()}));group.append(card);
+    card.append(btn('Remove character',()=>{if(side==='ALLY'){withdrawMember(a.id);return}draft.actors=draft.actors.filter(x=>x!==a);picked.delete(a);pending.delete(a);for(const b of a.abilities)pending.delete(b);render()}));group.append(card);
    }
-   panes[side==='ALLY'?'Party':'Enemies'].append(group);
+   if(side==='ALLY'){if(!rosterEditing){const advanced=el('details','sc-details');advanced.open=overridesOpen;advanced.addEventListener('toggle',()=>overridesOpen=advanced.open);advanced.append(el('summary','','Advanced encounter-only overrides'),el('p','sc-hint','Edit a temporary combat snapshot or add a guest ally. These changes never edit saved characters, even if locked.'),group);panes.Characters.append(advanced)}}else panes.Enemies.append(group);
   }
   const transfer=el('details','sc-details');transfer.open=jsonOpen;transfer.addEventListener('toggle',()=>jsonOpen=transfer.open);transfer.append(el('summary','','Import / export encounter JSON'));
   const box=el('textarea','sc-edit-json');box.rows=12;box.value=transferRaw;box.addEventListener('input',()=>transferRaw=box.value);box.setAttribute('aria-label','Encounter JSON');
   transfer.append(box,btn('Export draft',()=>{try{verify();box.value=transferRaw=JSON.stringify(draft,null,2);report('Copy the JSON to reuse this encounter.')}catch(e){report(e.message)}}),btn('Import JSON',()=>{try{const next=parseConfig(box.value);if(!globalThis.window?.confirm('Replace editor draft with this JSON?'))return;draft=next;preview=null;clearRoster();notice='JSON imported.';render()}catch(e){report(e.message)}}));panes.JSON.append(transfer);
   message=el('p','sc-notice',notice);message.hidden=!notice;host.append(message);
-  const footer=el('div','sc-editor-toolbar sc-studio-footer');footer.hidden=studioTab==='Roster';
+  const footer=el('div','sc-editor-toolbar sc-studio-footer');footer.hidden=studioTab==='Characters'&&rosterEditing;
   footer.append(btn('Validate draft',()=>{try{const s=verify().state();report('Valid · '+s.actors.length+' actors · First turn: '+s.next+' ('+s.nextController+')')}catch(e){report(e.message)}}),btn('Start encounter',()=>{
-   try{if(rosterUI.char||rosterUI.party)throw new Error('Save or cancel the open roster edit before starting an encounter.');verify();const confirmed=!origin.existing||globalThis.window?.confirm('Replace the current encounter and discard its combat checkpoints? Chat messages will remain.');if(!confirmed)return;
+   try{if(rosterEditing)throw new Error('Save or cancel the open roster edit before starting an encounter.');verify();const confirmed=!origin.existing||globalThis.window?.confirm('Replace the current encounter and discard its combat checkpoints? Chat messages will remain.');if(!confirmed)return;
     const result=callbacks.start({...origin,scenario:'CUSTOM',config:copy(draft),...control(),confirm:true});if(!result.ok)throw new Error(result.message);callbacks.done();
    }catch(e){report(e.message)}
   },'sc-primary'));host.append(footer);

@@ -181,7 +181,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  vclick('New encounter');
  vclick('Fresh combat seed');let seedField=visible(root).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Combat seed (blank = fixed default)');assert.ok(seedField.children[1].value);
  vclick('Use fixed default seed');seedField=visible(root).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Combat seed (blank = fixed default)');assert.equal(seedField.children[1].value,'');
- vclick('Party');vclick('Carry current party HP/MP');vclick('JSON');vclick('Export draft');
+ vclick('Characters');vclick('Carry current party HP/MP');vclick('JSON');vclick('Export draft');
  const carry=JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Encounter JSON').value);
  const live=(await state()).state.actors.filter(a=>a.side==='ALLY');assert.deepEqual(carry.actors.filter(a=>a.side==='ALLY').map(({id,hp,mp})=>({id,hp,mp})),live.map(({id,hp,mp})=>({id,hp,mp})));
  vclick('Encounter');vclick('Load STATUS');vclick('Abilities');vclick('Design new ability');
@@ -208,7 +208,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.ok(visible(root).some(n=>n.attrs['aria-label']==='Edit Winter Verdict'));
  abilitySearch.value='';abilitySearch.dispatchEvent({type:'input'});
  vclick('Edit Winter Verdict');fieldVisible('Ability name','Discarded');vclick('Cancel design');assert.ok(visible(root).some(n=>n.attrs['aria-label']==='Edit Winter Verdict'));
- vclick('Party');
+ vclick('Characters');
  const mage=visible(root).find(n=>n.tagName==='details'&&n.children[0]?.textContent==='Mage · A1');assert.ok(mage);mage.open=true;mage.dispatchEvent({type:'toggle'});
  const libfield=descendants(mage).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Library ability');
  libfield.children[1].value='Custom · Winter Verdict (skill_1)';libfield.children[1].dispatchEvent({type:'change'});
@@ -220,7 +220,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.match(storage.get('silvercore.encounter-setups.v1'),/Winter Verdict/);
  vclick('Load SMOKE');vclick('Load setup Reusable test');vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
  // 0.7 alpha.1: local registry creates records, references and draft copies without campaign writes.
- vclick('Roster');assert.equal(visible(root).some(n=>n.tagName==='button'&&n.textContent==='Start encounter'),false);fieldVisible('New persistent party name','Registry test');vclick('Register draft party');
+ vclick('Characters');assert.equal(visible(root).some(n=>n.tagName==='button'&&n.textContent==='Start encounter'),true);fieldVisible('New persistent party name','Registry test');vclick('Register draft party');
  const reg=()=>JSON.parse(storage.get('silvercore.character-registry.v1'));
  assert.equal(reg().characters.length,3);assert.equal(reg().parties[0].name,'Registry test');
  assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
@@ -237,7 +237,26 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal(snapshot.actors.some(a=>a.name==='Reserve Knight'),false);
  assert.equal(storage.get('silvercore.character-registry.v1'),registryBeforeLoad);
  vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
- vclick('Roster');vclick('Export roster JSON');assert.equal(JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Roster JSON').value).characters.length,4);
+ vclick('Characters');vclick('Export roster JSON');assert.equal(JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Roster JSON').value).characters.length,4);
+ // Alpha.2 unified characters: group, lock, duplicate and direct fielding.
+ assert.equal(visible(root).some(n=>n.className==='sc-tab'&&['Party','Roster'].includes(n.textContent)),false);
+ vclick('Edit V');fieldVisible('Character group','Main Story');vclick('Save character');
+ vclick('Lock V (Main Story)');assert.equal(reg().characters.find(c=>c.group==='Main Story').locked,true);
+ assert.equal(visible(root).find(n=>n.attrs['aria-label']==='Edit V (Main Story)').disabled,true);
+ assert.equal(visible(root).find(n=>n.attrs['aria-label']==='Delete V (Main Story)').disabled,true);
+ vclick('Duplicate V (Main Story)');fieldVisible('Character name','V');fieldVisible('Character group','Sandbox');vclick('Save character');
+ assert.equal(reg().characters.filter(c=>c.actor.name==='V').length,2);
+ const protectedId=reg().characters.find(c=>c.group==='Main Story').id,sandboxId=reg().characters.find(c=>c.group==='Sandbox').id;
+ const beforeField=storage.get('silvercore.character-registry.v1');
+ vclick('Clear fielded party');vclick('Field V (Sandbox)');vclick('Field Mage');vclick('Field Healer');
+ fieldVisible('Save fielded lineup as','Sandbox lineup');vclick('Save lineup');
+ assert.deepEqual(reg().parties.at(-1).active,[sandboxId,reg().characters.find(c=>c.actor.name==='Mage').id,reg().characters.find(c=>c.actor.name==='Healer').id]);
+ assert.deepEqual(reg().characters,JSON.parse(beforeField).characters);
+ vclick('Field V (Main Story)');vclick('JSON');vclick('Export draft');
+ const mixed=JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Encounter JSON').value);
+ assert.ok(mixed.actors.some(a=>a.id===protectedId));assert.ok(mixed.actors.some(a=>a.id===sandboxId));
+ vclick('Characters');vclick('Withdraw V (Main Story)');vclick('Unlock V (Main Story)');
+ assert.equal(reg().characters.find(c=>c.id===protectedId).locked,false);
  vclick('Cancel');assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
  // Alpha.4: explicit tagged requests are non-advancing; model proposals are review-only.
  ctx.chatId='five';emit('chat');push('START new');assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok,true);
