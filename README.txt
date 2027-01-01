@@ -1,3 +1,43 @@
+SILVERCORE 0.6.1 — MAINTENANCE RELEASE
+===================================
+Standalone, campaign-agnostic JRPG sandbox. Adventure!, Adolion, or any
+other campaign are optional narrative contexts; no campaign tracker is
+required to start, use or review an encounter.
+
+UPDATE: back up the old extension and chat JSONL; replace the SilverCore
+folder, then refresh. Keep only one version enabled. Verify 0.6.1 via
+SilverCoreState DEBUG. The save schema, combat rules, journal and local
+library/profile/setup storage remain compatible with alpha.6.
+
+CHANGES
+* Studio and GM proposal editing now scroll only the form content. The
+  Cancel/Apply and Validate/Start bars are outside the scrolling content.
+* New encounter > Party > Carry current party HP/MP copies the original
+  ally loadouts with the live HP/MP snapshot at Studio open. No healing,
+  resurrection, XP, inventory, statuses, cooldowns or current row changes
+  are carried. The original starting-party and full-setup buttons retain
+  their distinct behavior. Review and save the draft before starting.
+* Combat seed controls: Fresh combat seed selects a new seed once;
+  Use fixed default seed restores the deterministic old default. Generated
+  enemy drafts receive a fresh combat seed by default (uncheck to preserve
+  your selected seed). Generation seed and combat seed are independent.
+  Reopening a saved setup or restoring a checkpoint preserves its seed.
+  Difficulty probes are estimates, not guaranteed combat results.
+* GM requests and state reads explicitly identify the exact combat roster
+  and affinities, with unlisted affinities neutral. Proposals request a
+  state read first, mechanical limits must not be silently capped, and
+  incorrect action cursors return more specific recovery instructions.
+  Models may still disregard prompts; engine validation and human review
+  remain authoritative. External model/provider freezes are not fixed.
+* Reject & revise discards the uncommitted proposal and copies the original
+  player request into chat with a revision prompt. Edit it, click Prepare
+  proposal and Send manually. No action or MP is consumed.
+* Verification: all 109 automated tests passed; the exported 26-action
+  forest journal from alpha.6 replayed identically with the same final
+  outcome, rolls, math and ledger. No combat formula changed.
+
+EARLIER RELEASE NOTES (alpha.6)
+=============================
 SILVERCORE 0.6.0-alpha.6 — PROPOSAL PRECISION / REUSABLE SETUPS
 ============================================================
 SANDBOX ONLY. Back up your SilverCore extension folder, chat JSONL saves

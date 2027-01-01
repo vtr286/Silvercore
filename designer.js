@@ -132,8 +132,8 @@ export function mountAbilityDesigner(host,{initial,onApply,onCancel,heading='Abi
   preview.setAttribute('aria-invalid',String(!!errorMessage));
  }
  function render(){
-  host.replaceChildren();const head=el('div','sc-editor-toolbar');head.append(el('h3','sc-studio-title',heading),button('Cancel design',onCancel));host.append(head);
-  form=el('div','sc-designer');const basic=grid();
+  const scroll=form?.scrollTop??0;host.replaceChildren();const head=el('div','sc-editor-toolbar');head.append(el('h3','sc-studio-title',heading),button('Cancel design',onCancel));host.append(head);
+  form=el('div','sc-designer sc-editor-scroll');const basic=grid();
   basic.append(txt('Ability ID',draft.id,x=>draft.id=x),txt('Ability name',draft.name,x=>draft.name=x),opt('Type',draft.kind,x=>{
    if(x===draft.kind)return;
    if(globalThis.window?.confirm?.('Change ability type? This resets targeting, power and effects. Name, cost and proficiency are kept.')===false)return;
@@ -164,8 +164,8 @@ export function mountAbilityDesigner(host,{initial,onApply,onCancel,heading='Abi
   const add=button('Add effect',()=>{(draft.effects??=[]).push(newEffect('APPLY_STATUS',draft.kind));render()});add.disabled=(draft.effects?.length??0)>=5;effectList.append(add);form.append(block('Effects',effectList));
   preview=el('div','sc-design-preview');preview.setAttribute('role','status');form.append(block('Validated mechanics',preview));
   const footer=el('div','sc-editor-toolbar sc-studio-footer');
-  apply=button('Apply ability to draft',()=>{try{onApply(verifyTemplate(draft));}catch(e){preview.textContent=e.message;preview.setAttribute('aria-invalid','true');}},'sc-primary');
-  footer.append(button('Cancel design',onCancel),apply);form.append(footer);host.append(form);update();
+  apply=button('Apply ability to draft',()=>{try{onApply(verifyTemplate(draft));}catch(e){preview.textContent=e.message;preview.setAttribute('aria-invalid','true');preview.scrollIntoView?.({block:'nearest'});}},'sc-primary');
+  footer.append(button('Cancel design',onCancel),apply);host.append(form,footer);form.scrollTop=scroll;update();
  }
  render();
  return {snapshot:()=>copy(draft)};

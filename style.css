@@ -201,3 +201,13 @@
 #silvercore-panel-root .sc-math{margin-top:7px;padding:7px;background:#1d1d1a;border:1px solid var(--sc-line);border-radius:5px}
 #silvercore-panel-root .sc-math summary{font-size:11px;color:var(--sc-accent);padding:3px}
 #silvercore-panel-root .sc-math-hit{white-space:pre-line;font-size:11px;padding:6px 0;border-top:1px solid var(--sc-line);line-height:1.55}
+
+/* Studio uses one scrollable form, with stationary controls outside it. */
+#silvercore-panel-root .sc-studio-window:not([hidden]){display:flex;flex-direction:column;overflow:hidden;height:min(760px,calc(100dvh - 152px));min-height:0}
+#silvercore-panel-root .sc-studio-window > .sc-header{position:static;flex:0 0 auto}
+#silvercore-panel-root .sc-studio-window > .sc-editor,#silvercore-panel-root .sc-studio-window .sc-editor > .sc-editor{flex:1;min-height:0;min-width:0;overflow:hidden}
+#silvercore-panel-root .sc-editor-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:3px;scroll-padding-block:8px}
+#silvercore-panel-root .sc-studio-window .sc-studio-nav,#silvercore-panel-root .sc-studio-window .sc-editor-toolbar:not(.sc-editor-scroll *){flex-shrink:0}
+#silvercore-panel-root .sc-studio-window .sc-studio-footer{position:static;flex:0 0 auto;z-index:auto}
+#silvercore-panel-root .sc-studio-window .sc-editor > .sc-notice{flex:0 1 auto;max-height:90px;overflow:auto}
+#silvercore-panel-root .sc-designer > *{flex-shrink:0}

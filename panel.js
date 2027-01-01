@@ -264,17 +264,20 @@ export function installPanel(bridge){
       const decision=(label,choice,cls)=>{const b=button(label,cls,()=>{
         if(choice==='APPROVE'&&!globalThis.window?.confirm('Commit this proposal? It consumes the current turn.'))return;
         if(choice==='SAVE'&&!globalThis.window?.confirm('Save this definition to the named local library?'))return;
-        const r=bridge.reviewProposal({...cursor,id:proposal.id,editVersion:proposal.editVersion,decision:choice,scope:libraryScope});notice=r.ok?(choice==='APPROVE'?'Proposal committed.':choice==='SAVE'?'Ability saved to library.':'Proposal rejected.'):r.message;
+        const r=bridge.reviewProposal({...cursor,id:proposal.id,editVersion:proposal.editVersion,decision:choice,scope:libraryScope});notice=r.ok?(choice==='APPROVE'?'Proposal committed.':choice==='SAVE'?'Ability saved to library.':choice==='REVISE'?'Proposal rejected. Edit the chat draft, then Prepare proposal and Send.':'Proposal rejected.'):r.message;
         if(r.ok&&choice==='APPROVE')viewTab='Battle';render(true);
       });b.disabled=busy||!ready;return b;};
       const editRequest=data=>bridge.reviewProposal({...cursor,id:proposal.id,editVersion:proposal.editVersion,decision:'EDIT',data});
       const applyEdit=data=>{const r=editRequest(data);if(!r.ok)throw new Error(r.message);notice='Proposal updated. Review the revised mechanics before approval.';render(true);};
       if(p.definition){
         const openDesign=button('Edit proposed ability','sc-secondary',()=>{
-          review.replaceChildren();
+          closeHelp();closeInspector();panel.className='sc-panel sc-studio-window sc-proposal-editor';panel.replaceChildren();
+          const head=el('header','sc-header'),title=el('div','sc-drag-heading');title.tabIndex=0;title.append(el('h2','sc-title','SilverCore Studio'),el('p','sc-subtitle','GM proposal · draft'));
+          head.append(title,button('Cancel','sc-quiet',()=>render(true)));layout.header(head,title);panel.append(head);
+          const outer=el('div','sc-editor');panel.append(outer);
           const targetField=el('label','sc-edit-field'),targetInput=el('input');targetInput.value=p.target??'';targetInput.type='text';
-          if(p.type==='IMPROVISE'){targetField.append(el('span','','Target token'),targetInput);review.append(targetField);}
-          const host=el('div','sc-editor');review.append(host);
+          if(p.type==='IMPROVISE'){targetField.append(el('span','','Target token'),targetInput);outer.append(targetField);}
+          const host=el('div','sc-editor');outer.append(host);
           mountAbilityDesigner(host,{initial:p.definition,heading:'Edit GM ability proposal',onCancel:()=>render(true),onApply:definition=>applyEdit({...p,title:definition.name,definition,...(p.type==='IMPROVISE'?{target:targetInput.value.trim()}:{})})});
         });openDesign.disabled=busy||!ready;review.append(openDesign);
       }
@@ -289,7 +292,7 @@ export function installPanel(bridge){
       review.append(decision('Save ability to library','SAVE','sc-secondary'));}
       const buttons=el('div','sc-editor-toolbar');
       if(p.type!=='ABILITY_DRAFT')buttons.append(decision('Approve & execute','APPROVE','sc-primary'));
-      buttons.append(decision('Reject proposal','REJECT','sc-secondary'));review.append(buttons);gm.append(review);
+      buttons.append(decision('Reject proposal','REJECT','sc-secondary'),decision('Reject & revise','REVISE','sc-secondary'));review.append(buttons);gm.append(review);
     }else{
       if(proposalFeedback)gm.append(el('div','sc-notice','GM proposal rejected: '+proposalFeedback.message+' · '+(proposalFeedback.attemptsRemaining?'One correction allowed.':'Retry limit reached. Prepare a fresh request.')));
       gm.append(el('h3','sc-section-title','Interact with the GM'),el('p','sc-hint','Type your request in chat first if desired, then prepare the request and Send. These modes never advance combat automatically.'));

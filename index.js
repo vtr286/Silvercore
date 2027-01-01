@@ -170,8 +170,8 @@ function briefResult(r){
   const o={round:r.round,actor:r.actor,ability:r.ability,target:r.target};
   for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter','cooldownReadyRound','powerFactors','outcome'])if(r[k]!==undefined)o[k]=r[k];
   if(r.mpBefore!==r.mpAfter)o.mpAfter=r.mpAfter;
-  if(r.targetResults)o.targetResults=r.targetResults.map(t=>{const out={target:t.target};for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','powerFactors'])if(t[k]!==undefined)out[k]=t[k];const affinities=[...new Set(t.hits?.map(h=>h.affinity).filter(x=>x&&x!=='NEUTRAL'))];if(affinities.length)out.affinities=affinities;const absorbed=t.hits?.filter(h=>h.absorbed).reduce((n,h)=>n+h.effectiveHealing,0);if(t.hits?.some(h=>h.absorbed))out.absorbedHealing=absorbed;return out;});
-  const affinity=r.targetResults?null:r.hits?.[0]?.affinity;if(affinity&&affinity!=='NEUTRAL')o.affinity=affinity;
+  if(r.targetResults)o.targetResults=r.targetResults.map(t=>{const out={target:t.target};for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','powerFactors'])if(t[k]!==undefined)out[k]=t[k];const affinities=[...new Set(t.hits?.map(h=>h.affinity).filter(Boolean))];if(affinities.length)out.affinities=affinities;const absorbed=t.hits?.filter(h=>h.absorbed).reduce((n,h)=>n+h.effectiveHealing,0);if(t.hits?.some(h=>h.absorbed))out.absorbedHealing=absorbed;return out;});
+  const affinity=r.targetResults?null:r.hits?.[0]?.affinity;if(affinity)o.affinity=affinity;
   const absorbed=r.hits?.filter(h=>h.absorbed).reduce((sum,h)=>sum+h.effectiveHealing,0);if(absorbed!==undefined&&r.hits?.some(h=>h.absorbed))o.absorbedHealing=absorbed;
   if(r.skipped?.length)o.skipped=r.skipped;
   if(r.events?.length)o.events=r.events.map(briefEvent);
@@ -218,8 +218,18 @@ function clearSync(session){
   const hadPending=session.pendingLocal.length>0;session.syncRequired=false;session.pendingLocal=[];session.handoffDraft=null;session.timelineNote=null;
   if(hadPending)saveSession(session,{pending:[]});
 }
+function rosterIntel(session){
+ return session.battle.state(true).actors.map(a=>({id:a.id,name:a.name,side:a.side,affinities:a.affinities,susceptibilities:a.susceptibilities}));
+}
+function contextLine(session){
+ return 'Standalone noncanonical sandbox; no campaign initialization or writes. Exact combatants and declared affinities: '+JSON.stringify(rosterIntel(session))+'. Unlisted affinities are NEUTRAL. Do not invent extra combatants, weaknesses, statuses or mechanical movement. Narrate only committed mechanical consequences.';
+}
 function reportState(session,report){
   const r=read(session,report);
+  r.roster=rosterIntel(session);r.sandboxContext='Exact roster; unlisted affinities are NEUTRAL. No campaign state required.';
+  const mode=requestMode();
+  if(mode==='PROPOSAL')r.instruction='Draft only using the requested mechanics; wait for human panel review, never execute.';
+  if(mode==='DIALOGUE'||mode==='NARRATION')r.instruction='Read-only narrative; no combat action or campaign writes.';
   if(session.proposal){r.instruction='WAIT: pending proposal requires human panel review.';r.pendingProposal={type:session.proposal.data.type,title:session.proposal.data.title};}
   if(session.syncRequired){
     r.localCommitted=session.pendingLocal.map(({trace,...e})=>e);if(session.timelineNote)r.timelineNote=session.timelineNote;clearSync(session);redraw();
@@ -238,7 +248,7 @@ function syncGuard(session,before,args){
 // User-only encounter creation. No model call or campaign write. One active encounter per chat.
 function panelSetupView(){
  const key=chatKey(),session=current();
- return key?{key,revision:session?.save.stamp??null,existing:!!session,setup:session?structuredClone(session.save.setup):null,busy:busy(),ready:safetyReady,error:loadErrors.get(key)??null}:null;
+ return key?{key,revision:session?.save.stamp??null,existing:!!session,setup:session?structuredClone(session.save.setup):null,partyCondition:session?session.battle.state().actors.filter(a=>a.side==='ALLY').map(({id,hp,mp})=>({id,hp,mp})):null,busy:busy(),ready:safetyReady,error:loadErrors.get(key)??null}:null;
 }
 function panelStart(req){
  const key=chatKey(),prior=current();
@@ -328,6 +338,7 @@ function panelHandoff(req){
   if(input.value.trim())return error('DRAFT_EXISTS','Chat input already contains text. Send or clear it first.');
   const local=session.pendingLocal.map(localLine);
   const draft=['(OOC — SilverCore panel handoff. Sandbox only. Do not replay committed actions.',
+    contextLine(session),
     ...(session.timelineNote?[session.timelineNote]:[]),
     ...(local.length?['Already committed locally: '+local.join(' / ')]:[]),
     'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
@@ -335,7 +346,7 @@ function panelHandoff(req){
     ...((state.actors.find(a=>a.id===state.next)?.roundActions??1)>1?['Multi-slot turn: pass actionIndex '+state.actions+' to SilverCoreAct. Update from each result.']:[]),
     'Legal next: '+state.nextAbilities.map(a=>a.id+' -> '+a.targets.join(' | ')).join(' / '),
     state.controlledAlive.length?'Continue only GM turns until PLAYER or end.':'I authorize continuing GM turns while all controlled actors are down; stop at any PLAYER turn or end.',
-    'Use tool results, stop at PLAYER, narrate only committed actions. No campaign writes.)'].join('\n');
+    'Read next actor, round and legal targets from each tool result; never repeat an already acted actor. On error correct once using current state, otherwise stop. Stop at PLAYER, narrate only committed actions. No campaign writes.)'].join('\n');
   session.handoffDraft=draft;
   input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
   return {ok:true};
@@ -351,9 +362,9 @@ function prepareRequest(req){
  if(input.value.startsWith('(OOC — SilverCore '))return error('DRAFT_EXISTS','Send or clear the existing SilverCore request first.');
  const token=globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
  const head='(OOC — SilverCore '+req.mode+' request '+token+')';
- const instruction=req.mode==='DIALOGUE'?'Dialogue only. Read SilverCoreState if needed. Do not advance combat or call Act, Delegate or Propose. If a consequential action is requested, ask the player to use Prepare proposal.':req.mode==='PROPOSAL'?'Read SilverCoreState first if sync is required. Use SilverCoreDraftAbility for improvised/reusable abilities or SilverCoreDraftOutcome for escape/negotiation. Use structured parameters, not JSON strings. powerPercent is integer percent (50 = 0.5x, 80 = 0.8x, 100 = 1x, STATUS = 0); never use raw damage. Use coefficientPercent for effect potency and factorPercent for conditional factors (25 = 0.25x, 200 = 2x). DRAIN_MP recipient TARGET or omitted. Actor/round are automatic. On error correct once; never remove requested mechanics to pass validation. If still invalid, stop and explain. Do not execute or delegate. Wait for panel approval.':'Read SilverCoreState once, then narrate only committed actions and outcome. No new combat actions, proposals or campaign writes.';
- const draft=[head,instruction,'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
- session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,used:false,failures:0};
+ const instruction=req.mode==='DIALOGUE'?'Dialogue only. Read SilverCoreState if needed. Do not advance combat or call Act, Delegate or Propose. If a consequential action is requested, ask the player to use Prepare proposal.':req.mode==='PROPOSAL'?'Read SilverCoreState FIRST, before drafting. Use SilverCoreDraftAbility for improvised/reusable abilities or SilverCoreDraftOutcome for escape/negotiation. Use structured parameters, not JSON strings. powerPercent is integer percent (50 = 0.5x, 80 = 0.8x, 100 = 1x, STATUS = 0); never use raw damage. Use coefficientPercent for effect potency and factorPercent for conditional factors (25 = 0.25x, 200 = 2x). DRAIN_MP recipient TARGET or omitted. Actor/round are automatic. On error correct schema/format once only, keeping every requested mechanical value. If requested mechanics exceed engine limits, stop and explain; do not cap, substitute, or remove them without fresh user approval. Do not execute or delegate. Wait for panel approval.':'Read SilverCoreState once, then narrate only committed actions and outcome. No new combat actions, proposals or campaign writes.';
+ const draft=[head,instruction,contextLine(session),'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
+ session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,playerText:input.value.trim(),used:false,failures:0};
  input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return {ok:true};
 }
 function propose(session,args,builder=null){
@@ -369,13 +380,21 @@ function propose(session,args,builder=null){
   const p=parseProposal(builder?JSON.stringify(builder(args,s)):args.proposalJson,session.battle);
   session.proposal={id:request.head,revision:session.save.stamp,data:p,editVersion:0,description:proposalDescription(p,session.battle)};request.used=true;request.feedback=null;
   redraw();return {ok:true,proposal:p,instruction:'WAIT: player must approve in SilverCore panel. No action has committed.'};
- }catch(e){request.failures=(request.failures??0)+1;const result={...error('INVALID_PROPOSAL',e.message),attemptsRemaining:Math.max(0,2-request.failures),instruction:request.failures>=2?'STOP. Explain the failure; ask for a fresh proposal request.':'Correct the invalid field once, preserving requested mechanics.'};request.feedback={message:e.message,attemptsRemaining:result.attemptsRemaining};redraw();return result;}
+ }catch(e){request.failures=(request.failures??0)+1;const result={...error('INVALID_PROPOSAL',e.message),attemptsRemaining:Math.max(0,2-request.failures),instruction:request.failures>=2?'STOP. Explain the failure; ask for a fresh proposal request.':'Correct schema or format once, preserving every requested mechanical value. If mechanics exceed limits, STOP and explain; never silently cap or substitute.'};request.feedback={message:e.message,attemptsRemaining:result.attemptsRemaining};redraw();return result;}
 }
 function reviewProposal(req){
  const {failure,session}=validatePanel(req);if(failure)return failure;
  const pending=session.proposal;
  if(!pending||pending.id!==req.id||pending.revision!==session.save.stamp||req.editVersion!==pending.editVersion)return error('STALE_PROPOSAL','Proposal no longer matches current combat.');
  if(req.decision==='REJECT'){session.proposal=null;redraw();return {ok:true};}
+ if(req.decision==='REVISE'){
+  const input=document.getElementById('send_textarea');
+  if(!input||typeof input.value!=='string')return error('NO_CHAT_INPUT','Chat input unavailable.');
+  if(input.value.trim())return error('DRAFT_EXISTS','Send or clear the current chat input first.');
+  input.value=(session.request?.playerText??pending.data.title)+'\nRevision requested: ';
+  input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+  session.proposal=null;redraw();return {ok:true};
+ }
  if(req.decision==='EDIT'){
   try{
    const p=editProposal(pending.data,req.data,session.battle);
@@ -438,7 +457,9 @@ function resolve(session,args){
     redraw();
   }
   if(modeOf(args,session)==='DEBUG')r.state=session.battle.state(true);
-  return response(r,modeOf(args,session));
+  const reply=response(r,modeOf(args,session));
+  if(!r.ok&&['STALE_ROUND','ALREADY_ACTED','OUT_OF_TURN'].includes(r.code))reply.instruction=before.nextController==='GM'?'Use current state.next, state.round and listed legal ability/target for one correction; never replay a committed actor. Stop if still rejected.':'STOP: wait for panel-controlled player or ended encounter.';
+  return reply;
 }
 function register(){
   const {registerFunctionTool}=context();
@@ -489,7 +510,7 @@ function register(){
   });
   registerFunctionTool({
     name:'SilverCoreDraftAbility',displayName:'SilverCore — Draft ability',
-    description:'Preferred tool after Prepare proposal. Draft an IMPROVISE single-use move or ABILITY_DRAFT reusable skill. Actor/round/index automatically taken from current state. IMPROVISE requires target token. Use category PHYSICAL or MAGICAL for DAMAGE; form SLASH/PIERCE/BLUNT/NONE; element NONE or named element; range MELEE/RANGED/MAGIC. Effects are structured objects: e.g. {operation:APPLY_STATUS,condition:ON_DAMAGE,status:SLOW,duration:1,chance:50}; mana siphon {operation:DRAIN_MP,condition:ON_DAMAGE,flat:5}. powerPercent is an INTEGER percent: 50 = 0.5x, 80 = 0.8x, 100 = 1x, STATUS = 0; temporary max 300. coefficientPercent and factorPercent are also integer percentages. DRAIN_MP recipient TARGET or omit; caster receives actual drained MP. Chance is percent 0–100. Do not silently drop requested mechanics. Human approval required, no action executed.',
+    description:'Preferred tool after Prepare proposal. Draft an IMPROVISE single-use move or ABILITY_DRAFT reusable skill. Actor/round/index automatically taken from current state. IMPROVISE requires target token. Use category PHYSICAL or MAGICAL for DAMAGE; form SLASH/PIERCE/BLUNT/NONE; element NONE or named element; range MELEE/RANGED/MAGIC. Effects are structured objects: e.g. {operation:APPLY_STATUS,condition:ON_DAMAGE,status:SLOW,duration:1,chance:50}; mana siphon {operation:DRAIN_MP,condition:ON_DAMAGE,flat:5}. powerPercent is an INTEGER percent: 50 = 0.5x, 80 = 0.8x, 100 = 1x, STATUS = 0; temporary max 300. coefficientPercent and factorPercent are also integer percentages. DRAIN_MP recipient TARGET or omit; caster receives actual drained MP. Chance is percent 0–100. Do not change, cap or drop requested mechanics to pass validation; explain impossible requests instead. Human approval required, no action executed.',
     parameters:schema(draftFields,draftRequired),shouldRegister:()=>Boolean(current()&&!current().battle.state().outcome),action:asJSON(args=>propose(current(),args,buildDraft)),stealth:false,
   });
   registerFunctionTool({

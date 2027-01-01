@@ -178,7 +178,15 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  vclick('Log · 2');assert.ok(visible(root).some(n=>n.className==='sc-log-entry'));assert.equal(visible(root).some(n=>n.className==='sc-actions'),false);
  visible(root).find(n=>n.className==='sc-tab'&&n.textContent.startsWith('Saves · ')).click();assert.ok(visible(root).some(n=>n.textContent==='Create checkpoint'));vclick('Battle');assert.ok(visible(root).some(n=>n.className==='sc-actions'));
  const beforeDesign=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
- vclick('New encounter');vclick('Abilities');vclick('Design new ability');
+ vclick('New encounter');
+ vclick('Fresh combat seed');let seedField=visible(root).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Combat seed (blank = fixed default)');assert.ok(seedField.children[1].value);
+ vclick('Use fixed default seed');seedField=visible(root).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Combat seed (blank = fixed default)');assert.equal(seedField.children[1].value,'');
+ vclick('Party');vclick('Carry current party HP/MP');vclick('JSON');vclick('Export draft');
+ const carry=JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Encounter JSON').value);
+ const live=(await state()).state.actors.filter(a=>a.side==='ALLY');assert.deepEqual(carry.actors.filter(a=>a.side==='ALLY').map(({id,hp,mp})=>({id,hp,mp})),live.map(({id,hp,mp})=>({id,hp,mp})));
+ vclick('Encounter');vclick('Load STATUS');vclick('Abilities');vclick('Design new ability');
+ const designScroll=visible(root).find(n=>n.className==='sc-designer sc-editor-scroll');
+ assert.ok(designScroll);assert.equal(descendants(designScroll).some(n=>n.className?.includes('sc-studio-footer')),false);
  fieldVisible('Ability name','Winter Verdict');fieldVisible('MP cost','7');
  fieldVisible('Target mode','ALL','change');vclick('Add effect');fieldVisible('Chance % (blank = guaranteed)','150');
  const applyButton=()=>visible(root).find(n=>n.tagName==='button'&&n.textContent==='Apply ability to draft');
@@ -237,12 +245,12 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  vclick('Prepare final narration');sendPrepared();assert.equal((await act(1,'V','attack','E1')).code,'REVIEW_OR_DIALOGUE');
  // Alpha.5: structured proposal and validation retry limit, no cursor supplied by the model.
  ctx.chatId='six';emit('chat');push('START new');assert.ok((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok);
- reopen();vclick('GM');vclick('Prepare proposal');sendPrepared();await state();
+ reopen();vclick('GM');vclick('Prepare proposal');assert.match(input.value,/Unlisted affinities are NEUTRAL/);sendPrepared();await state();
  const structured={type:'ABILITY_DRAFT',title:'Arcane Reversal',rationale:'Siphon mana',kind:'DAMAGE',category:'MAGICAL',powerPercent:80,mpCost:3,cooldown:2,effects:[{operation:'DRAIN_MP',condition:'ON_DAMAGE',flat:5}]};
  const draftReturn=await call('SilverCoreDraftAbility',structured);assert.ok(draftReturn.ok);assert.equal(draftReturn.proposal.definition.power,.8);
  const preEdit=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
  const oldSave=visible(root).find(n=>n.tagName==='button'&&n.textContent==='Save ability to library');
- vclick('Edit proposed ability');fieldVisible('Base power multiplier','0.65');vclick('Apply ability to draft');
+ vclick('Edit proposed ability');assert.ok(visible(root).some(n=>n.className==='sc-panel sc-studio-window sc-proposal-editor'));fieldVisible('Base power multiplier','0.65');vclick('Apply ability to draft');
  assert.match(root.textContent,/MATK × 0.65/);assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),preEdit);
  oldSave.click();assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),preEdit);
  fieldVisible('Ability library name (optional for single use)','Alpha5 library');vclick('Save ability to library');assert.match(storage.get('silvercore.abilities.v1:Alpha5%20library'),/DRAIN_MP/);assert.equal(JSON.parse(storage.get('silvercore.abilities.v1:Alpha5%20library'))[0].power,.65);assert.equal((await state()).state.actions,0);
@@ -251,6 +259,8 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal((await call('SilverCoreDraftAbility',{...structured,category:'NO'})).attemptsRemaining,0);
  assert.equal((await call('SilverCoreDraftAbility',structured)).code,'PROPOSAL_RETRY_LIMIT');assert.match(root.textContent,/Retry limit reached/);
  assert.equal((await state()).state.actions,0);
+ vclick('Prepare proposal');sendPrepared();const readForDraft=await state();assert.match(readForDraft.instruction,/Draft only/);assert.ok(readForDraft.roster.some(a=>a.id==='E1'));assert.ok((await call('SilverCoreDraftAbility',structured)).ok);
+ vclick('Reject & revise');assert.match(input.value,/Revision requested:/);assert.equal((await state()).state.actions,0);input.value='';
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);

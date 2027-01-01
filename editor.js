@@ -6,7 +6,7 @@ import {BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS,
 import {builtInAbilities,describeAbility,instantiateAbility,parseAbilityLibrary,readAbilityLibrary,writeAbilityLibrary,verifyTemplate,listAbilityLibraries,mergeAbilityLibrary,mergeAbilityDefinitions} from './abilities.js';
 import {BESTIARY} from './bestiary.js';
 import {parseIdentities,parseBestiary,readBestiary,writeBestiary,templateFromActor} from './identity.js';
-import {blankActor,blankAbility,validateCustom,parseConfig,MAX_ACTORS_PER_SIDE} from './encounter.js';
+import {blankActor,blankAbility,validateCustom,parseConfig,copyPartyCondition,MAX_ACTORS_PER_SIDE} from './encounter.js';
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n};
 const btn=(text,fn,cls='sc-secondary')=>{const n=el('button',cls,text);n.type='button';n.addEventListener('click',fn);return n};
 const copy=o=>structuredClone(o);
@@ -16,7 +16,7 @@ export function createEditor(host,origin,callbacks){
  let studioTab='Encounter',transferRaw='',setupsOpen=false;
  let abilityLibraryOpen=true,abilityScope='',abilityRaw='[]',customAbilities=[],chosenAbilities=new Map(),profileName='',setupName='';
  try{abilityScope=window.localStorage.getItem('silvercore.last-library')??'';if(abilityScope){customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);}}catch(e){notice='Library could not auto-load: '+e.message;}
- let generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',level:1,count:0,seed:''},preview=null;
+ let freshCombatForGenerator=true,generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',level:1,count:0,seed:''},preview=null;
  const rerender=()=>render();
  const field=(title,value,set,options)=>{const label=el('label','sc-edit-field');label.append(el('span','',title));
   const n=el(options?'select':'input');if(options){for(const v of options){const o=el('option','',v===null?'None':String(v));o.value=v===null?'__NONE__':String(v);n.append(o)}n.value=value===null?'__NONE__':String(value)}
@@ -44,7 +44,7 @@ export function createEditor(host,origin,callbacks){
     const b=btn(name,()=>{studioTab=name;render()},'sc-tab');b.setAttribute('aria-pressed',String(studioTab===name));nav.append(b);
     const pane=el('section','sc-studio-pane');pane.hidden=studioTab!==name;panes[name]=pane;
   }
-  host.append(nav,...Object.values(panes));
+  const content=el('div','sc-editor-scroll');content.append(...Object.values(panes));host.append(nav,content);
   const top=el('div','sc-editor-toolbar');
   for(const id of SCENARIO_IDS)top.append(btn('Load '+id,()=>{if(!globalThis.window?.confirm('Replace the editor draft with '+id+'?'))return;draft=getScenario(id);preview=null;clearRoster();notice='Preset loaded into the draft.';render()}));
   panes.Encounter.append(top,el('p','sc-hint','Edit a preset or import encounter JSON. Changes remain a draft until Start encounter.'));
@@ -56,12 +56,14 @@ export function createEditor(host,origin,callbacks){
   panes.Encounter.append(setups);
   const basics=el('div','sc-edit-grid');
   basics.append(field('Encounter name',draft.name,v=>draft.name=v),field('Opening',draft.opening,v=>draft.opening=v,['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']),field('Control mode',mode,v=>{mode=v;render()},['SOLO','FULL_PARTY','HYBRID']),checkbox('Use front/back formation',draft.formation,v=>draft.formation=v),field('Combat seed (blank = fixed default)',draft.combatSeed??'',v=>{if(v)draft.combatSeed=v;else delete draft.combatSeed}));
-  panes.Encounter.append(basics);
+  const seedButtons=el('div','sc-editor-toolbar');
+  seedButtons.append(btn('Fresh combat seed',()=>{draft.combatSeed=makeSeed();notice='New combat seed selected; stored with the encounter.';render()}),btn('Use fixed default seed',()=>{delete draft.combatSeed;notice='Fixed default combat seed selected.';render()}));
+  panes.Encounter.append(basics,seedButtons);
   const generate=el('details','sc-details sc-generator');generate.open=generatorOpen;generate.addEventListener('toggle',()=>generatorOpen=generate.open);
   generate.append(el('summary','','Generate encounter'),el('p','sc-hint','Uses the draft party exactly as entered. Edit HP/MP, stats and abilities in the Party tab first. Choose the environment and difficulty; the GM decides whether combat fits the story.'));
   const genFields=el('div','sc-edit-grid');
   genFields.append(field('Environment',gen.biome,v=>gen.biome=v,BIOMES),field('Local terrain',gen.terrain,v=>gen.terrain=v,TERRAIN),field('Condition',gen.condition,v=>gen.condition=v,CONDITIONS),field('Time',gen.time,v=>gen.time=v,TIMES),field('Boss composition (BOSS only)',gen.bossComposition,v=>gen.bossComposition=v,BOSS_COMPOSITIONS),field('Enemy family',gen.family,v=>gen.family=v,FAMILIES),field('Difficulty',gen.difficulty,v=>gen.difficulty=v,DIFFICULTIES),field('Party level (1–100)',gen.level,v=>gen.level=v),field('Enemy count (0 = Auto)',gen.count,v=>gen.count=v),field('Seed (blank = random)',gen.seed,v=>gen.seed=v));
-  generate.append(genFields);
+  generate.append(genFields,checkbox('Fresh combat seed for generated draft',freshCombatForGenerator,v=>freshCombatForGenerator=v));
   const named=el('details','sc-details');named.open=customOpen;named.addEventListener('toggle',()=>customOpen=named.open);
   named.append(el('summary','','Named / lorebook enemies'),el('p','sc-hint','Choose a mechanical template and keep the exact lorebook name. Optional level 0 = encounter level. A draft can contain up to six named enemies; use JSON for explicit family, role, stats or ability overrides.'));
   const naming=el('div','sc-edit-grid');
@@ -87,6 +89,7 @@ export function createEditor(host,origin,callbacks){
     gen.seed=result.preview.seed;preview=result.preview;
     for(const a of draft.actors.filter(a=>a.side==='ENEMY')){expanded.delete(a);for(const b of a.abilities)expanded.delete(b)}
     draft={...draft,name:result.config.name,actors:[...draft.actors.filter(a=>a.side==='ALLY'),...result.config.actors.filter(a=>a.side==='ENEMY')]};
+    if(freshCombatForGenerator)draft.combatSeed=makeSeed();
     notice='Generated enemy draft. Review and edit in Enemies; Start encounter is still required.';render();
   }catch(e){report(e.message)}};
   genButtons.append(btn('Generate enemy draft',()=>generateDraft(false),'sc-primary'),btn('Randomize seed and generate',()=>generateDraft(true)));
@@ -139,6 +142,12 @@ export function createEditor(host,origin,callbacks){
     const updated={...draft,formation:p.formation,actors:[...copy(p.actors),...draft.actors.filter(a=>a.side==='ENEMY')]};validateCustom(updated,p.control);draft=updated;mode=p.control.mode;clearRoster();for(const a of draft.actors)if(p.control.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party profile loaded.';render()}catch(e){report(e.message)}}),btn('Delete '+p.name,()=>{if(window.confirm('Delete this saved profile?')){try{deleteProfile(window.localStorage,p.name);render()}catch(e){report(e.message)}}}));profile.append(r);}
   if(origin.setup){profile.append(btn('Use current encounter starting party',()=>{try{if(!window.confirm('Copy the current encounter’s original starting allies (not current combat HP/MP)?'))return;
     const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);const next={...draft,formation:cfg.formation,actors:[...copy(cfg.actors.filter(a=>a.side==='ALLY')),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};validateCustom(next,c);draft=next;mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);notice='Original party loadout copied.';render()}catch(e){report(e.message)}}));}
+  if(origin.setup&&origin.partyCondition){profile.append(btn('Carry current party HP/MP',()=>{try{
+    if(!window.confirm('Copy the original party loadouts with current HP/MP? Temporary states and cooldowns are not carried.'))return;
+    const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);
+    const next={...draft,formation:cfg.formation,actors:[...copyPartyCondition(cfg,origin.partyCondition),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};
+    validateCustom(next,c);draft=next;mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party copied with current HP/MP. Review before starting.';render()
+  }catch(e){report(e.message)}}));}
   panes.Party.append(profile);
   const templates=[...builtInAbilities().map(x=>({key:'Built-in · '+x.name+' ('+x.id+')',ability:x})),...customAbilities.map(x=>({key:'Custom · '+x.name+' ('+x.id+')',ability:x}))];
   for(const side of ['ALLY','ENEMY']){

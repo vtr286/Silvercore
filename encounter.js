@@ -38,3 +38,14 @@ export function parseConfig(text){
  validateCustom(config,{mode:'SOLO',companionIds:[]});
  return config;
 }
+
+// Current HP/MP only. Original loadouts, maxima and formation remain authoritative.
+export function copyPartyCondition(config, live){
+ const party=config.actors.filter(a=>a.side==='ALLY');
+ if(!Array.isArray(live)||live.length!==party.length||new Set(live.map(a=>a.id)).size!==live.length)throw new Error('Current party does not match starting party.');
+ return party.map(a=>{
+  const c=live.find(x=>x.id===a.id);
+  if(!c||!Number.isInteger(c.hp)||!Number.isInteger(c.mp)||c.hp<0||c.hp>a.maxHP||c.mp<0||c.mp>a.maxMP)throw new Error('Invalid current HP/MP for '+a.id);
+  return {...structuredClone(a),hp:c.hp,mp:c.mp,defending:false};
+ });
+}
