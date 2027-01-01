@@ -180,7 +180,24 @@
 #silvercore-panel-root .sc-condition-root{display:flex;flex-direction:column;gap:6px}
 #silvercore-panel-root .sc-status-picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:5px;margin:8px 0}
 #silvercore-panel-root .sc-design-preview{white-space:pre-line;font-size:12px;line-height:1.55;border:1px solid var(--sc-line);padding:10px;border-radius:6px;overflow-wrap:anywhere}
-#silvercore-panel-root .sc-library-row{border-bottom:1px solid var(--sc-line);padding:6px 0}
+/* Compact custom ability library. Only the Studio list uses these controls. */
+#silvercore-panel-root .sc-library-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:4px 10px}
+#silvercore-panel-root .sc-library-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+#silvercore-panel-root .sc-library-actions button,#silvercore-panel-root .sc-library-list-tools button{min-height:32px;padding:5px 8px;font-size:12px}
+#silvercore-panel-root .sc-library-list-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 4px}
+#silvercore-panel-root .sc-library-search{flex:1;min-width:min(140px,100%);height:32px;padding:5px 8px;background:#141413;color:var(--sc-text);border:1px solid var(--sc-line);border-radius:6px;font:inherit;font-size:12px}
+#silvercore-panel-root .sc-library-count{margin:4px 0}
+#silvercore-panel-root .sc-library-list{border-top:1px solid var(--sc-line);border-bottom:1px solid var(--sc-line);margin:4px 0 8px}
+#silvercore-panel-root .sc-library-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 0}
+#silvercore-panel-root .sc-library-row+.sc-library-row{border-top:1px solid var(--sc-line)}
+#silvercore-panel-root .sc-library-name{min-width:0;overflow-wrap:anywhere;line-height:1.3}
+#silvercore-panel-root .sc-library-meta{font-size:11px;color:var(--sc-muted)}
+#silvercore-panel-root .sc-library-row .sc-library-actions{flex-wrap:nowrap}
+#silvercore-panel-root .sc-library-row .sc-library-actions button{white-space:nowrap}
+@container silvercore (max-width:300px){
+ #silvercore-panel-root .sc-library-row{grid-template-columns:minmax(0,1fr)}
+ #silvercore-panel-root .sc-library-row .sc-library-actions{flex-wrap:wrap}
+}
 #silvercore-panel-root .sc-editor textarea{background:#141413;color:var(--sc-text);border:1px solid var(--sc-line);border-radius:6px;padding:8px;width:100%;font:inherit;resize:vertical}
 #silvercore-panel-root .sc-editor select:focus-visible,#silvercore-panel-root .sc-editor textarea:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
 #silvercore-panel-root .sc-editor input[type=checkbox]{accent-color:var(--sc-accent)}
@@ -211,3 +228,10 @@
 #silvercore-panel-root .sc-studio-window .sc-studio-footer{position:static;flex:0 0 auto;z-index:auto}
 #silvercore-panel-root .sc-studio-window .sc-editor > .sc-notice{flex:0 1 auto;max-height:90px;overflow:auto}
 #silvercore-panel-root .sc-designer > *{flex-shrink:0}
+
+/* Roster membership fields retain room for the character name on narrow panels. */
+#silvercore-panel-root .sc-roster-membership{grid-template-columns:minmax(0,1fr) minmax(100px,160px)}
+#silvercore-panel-root .sc-roster-membership .sc-edit-field{overflow-wrap:anywhere}
+@container silvercore (max-width:300px){
+ #silvercore-panel-root .sc-roster-membership{grid-template-columns:minmax(0,1fr)}
+}

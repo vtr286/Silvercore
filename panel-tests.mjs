@@ -172,7 +172,7 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.setup.config.combatSeed,'panel-alpha2');
  // Alpha.3: tabs are presentation-only. Graphical designer commits only to draft.
  const visible=n=>n.hidden?[]:[n,...n.children.flatMap(visible)];
- const vclick=txt=>{const b=visible(root).find(n=>n.tagName==='button'&&n.textContent.trim()===txt);assert.ok(b,'missing visible button '+txt);b.click();return b};
+ const vclick=txt=>{const b=visible(root).find(n=>n.tagName==='button'&&(n.textContent.trim()===txt||n.attrs['aria-label']===txt));assert.ok(b,'missing visible button '+txt);b.click();return b};
  const fieldVisible=(label,value,type='input')=>{const f=visible(root).find(n=>n.tagName==='label'&&n.children[0]?.textContent===label);assert.ok(f,label);const node=f.children[1];node.value=value;node.dispatchEvent({type});};
  if(visible(root).some(n=>n.className==='sc-launch'))visible(root).find(n=>n.className==='sc-launch').click();
  vclick('Log · 2');assert.ok(visible(root).some(n=>n.className==='sc-log-entry'));assert.equal(visible(root).some(n=>n.className==='sc-actions'),false);
@@ -192,9 +192,22 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  const applyButton=()=>visible(root).find(n=>n.tagName==='button'&&n.textContent==='Apply ability to draft');
  assert.equal(applyButton().disabled,true);fieldVisible('Chance % (blank = guaranteed)','50');
  assert.equal(applyButton().disabled,false);vclick('Apply ability to draft');
- assert.ok(visible(root).some(n=>n.textContent==='Edit Winter Verdict'));
+ assert.ok(visible(root).some(n=>n.attrs['aria-label']==='Edit Winter Verdict'));
  assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
- vclick('Edit Winter Verdict');fieldVisible('Ability name','Discarded');vclick('Cancel design');assert.ok(visible(root).some(n=>n.textContent==='Edit Winter Verdict'));
+ const abilityRow=visible(root).find(n=>n.className==='sc-library-row'&&n.textContent.includes('Winter Verdict'));
+ assert.deepEqual(descendants(abilityRow).filter(n=>n.tagName==='button').map(n=>n.textContent),['Edit','Save','Delete']);
+ assert.match(abilityRow.textContent,/DAMAGE · 7 MP/);
+ const abilitySearch=visible(root).find(n=>n.attrs['aria-label']==='Search abilities');
+ abilitySearch.value='no such ability';abilitySearch.dispatchEvent({type:'input'});
+ assert.equal(visible(root).some(n=>n.className==='sc-library-row'),false);
+ assert.match(root.textContent,/No matching abilities/);
+ abilitySearch.value='WINTER';abilitySearch.dispatchEvent({type:'input'});
+ assert.equal(visible(root).find(n=>n.attrs['aria-label']==='Search abilities'),abilitySearch);
+ assert.ok(visible(root).some(n=>n.attrs['aria-label']==='Edit Winter Verdict'));
+ abilitySearch.value='skill_1';abilitySearch.dispatchEvent({type:'input'});
+ assert.ok(visible(root).some(n=>n.attrs['aria-label']==='Edit Winter Verdict'));
+ abilitySearch.value='';abilitySearch.dispatchEvent({type:'input'});
+ vclick('Edit Winter Verdict');fieldVisible('Ability name','Discarded');vclick('Cancel design');assert.ok(visible(root).some(n=>n.attrs['aria-label']==='Edit Winter Verdict'));
  vclick('Party');
  const mage=visible(root).find(n=>n.tagName==='details'&&n.children[0]?.textContent==='Mage · A1');assert.ok(mage);mage.open=true;mage.dispatchEvent({type:'toggle'});
  const libfield=descendants(mage).find(n=>n.tagName==='label'&&n.children[0]?.textContent==='Library ability');
@@ -206,6 +219,25 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  vclick('Encounter');fieldVisible('Encounter setup name','Reusable test');vclick('Save encounter setup');
  assert.match(storage.get('silvercore.encounter-setups.v1'),/Winter Verdict/);
  vclick('Load SMOKE');vclick('Load setup Reusable test');vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
+ // 0.7 alpha.1: local registry creates records, references and draft copies without campaign writes.
+ vclick('Roster');assert.equal(visible(root).some(n=>n.tagName==='button'&&n.textContent==='Start encounter'),false);fieldVisible('New persistent party name','Registry test');vclick('Register draft party');
+ const reg=()=>JSON.parse(storage.get('silvercore.character-registry.v1'));
+ assert.equal(reg().characters.length,3);assert.equal(reg().parties[0].name,'Registry test');
+ assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
+ vclick('New character');fieldVisible('Character name','Reserve Knight');fieldVisible('Character level','7');fieldVisible('Total EXP','123');vclick('Edit character ability New ability');fieldVisible('Ability name','Reserve Slash');vclick('Apply ability to draft');vclick('Save character');
+ assert.equal(reg().characters.length,4);assert.equal(reg().characters[3].level,7);assert.equal(reg().characters[3].actor.abilities[0].name,'Reserve Slash');
+ vclick('Edit Registry test');fieldVisible('Membership · Reserve Knight','Reserve','change');vclick('Save persistent party');
+ assert.deepEqual(reg().parties[0].reserves,[reg().characters[3].id]);
+ vclick('Edit Mage');fieldVisible('Current HP','12');vclick('Save character');assert.equal(reg().characters.find(c=>c.actor.name==='Mage').actor.hp,12);
+ const registryBeforeLoad=storage.get('silvercore.character-registry.v1');
+ vclick('Load Registry test');vclick('JSON');vclick('Export draft');
+ const snapshot=JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Encounter JSON').value);
+ assert.equal(snapshot.actors.find(a=>a.name==='Mage').hp,12);
+ assert.equal(snapshot.actors.filter(a=>a.side==='ALLY').length,3);
+ assert.equal(snapshot.actors.some(a=>a.name==='Reserve Knight'),false);
+ assert.equal(storage.get('silvercore.character-registry.v1'),registryBeforeLoad);
+ vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
+ vclick('Roster');vclick('Export roster JSON');assert.equal(JSON.parse(visible(root).find(n=>n.attrs['aria-label']==='Roster JSON').value).characters.length,4);
  vclick('Cancel');assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
  // Alpha.4: explicit tagged requests are non-advancing; model proposals are review-only.
  ctx.chatId='five';emit('chat');push('START new');assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok,true);
@@ -259,8 +291,8 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.equal((await call('SilverCoreDraftAbility',{...structured,category:'NO'})).attemptsRemaining,0);
  assert.equal((await call('SilverCoreDraftAbility',structured)).code,'PROPOSAL_RETRY_LIMIT');assert.match(root.textContent,/Retry limit reached/);
  assert.equal((await state()).state.actions,0);
- vclick('Prepare proposal');sendPrepared();const readForDraft=await state();assert.match(readForDraft.instruction,/Draft only/);assert.ok(readForDraft.roster.some(a=>a.id==='E1'));assert.ok((await call('SilverCoreDraftAbility',structured)).ok);
- vclick('Reject & revise');assert.match(input.value,/Revision requested:/);assert.equal((await state()).state.actions,0);input.value='';
+ vclick('Prepare proposal');input.value+='\nActual player text entered after Prepare';sendPrepared();const readForDraft=await state();assert.match(readForDraft.instruction,/Draft only/);assert.ok(readForDraft.roster.some(a=>a.id==='E1'));assert.ok((await call('SilverCoreDraftAbility',structured)).ok);
+ vclick('Reject & revise');assert.match(input.value,/Actual player text entered after Prepare/);assert.match(input.value,/Revision requested:/);assert.equal((await state()).state.actions,0);input.value='';
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);

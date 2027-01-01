@@ -6,6 +6,10 @@ import {BESTIARY,speciesPool,identityName} from './bestiary.js';
 import {validateIdentity} from './identity.js';
 export {BIOMES,FAMILIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS};
 export const DIFFICULTIES=Object.freeze(['EASY','NORMAL','HARD','ELITE','BOSS']);
+export const SCALING_MODES=Object.freeze(['ADAPTIVE','LEVEL','FIXED']);
+// Campaign-neutral level-1 profiles; explicit named overrides remain final.
+const roleBase={guard:{hp:58,atk:14,matk:12,def:9,mdef:5,spd:8,grd:4},striker:{hp:42,atk:17,matk:13,def:5,mdef:4,spd:10,grd:0},swift:{hp:32,atk:14,matk:12,def:4,mdef:4,spd:14,grd:0},ranged:{hp:35,atk:15,matk:12,def:4,mdef:5,spd:11,grd:0},caster:{hp:32,atk:9,matk:17,def:3,mdef:8,spd:10,grd:0}};
+export const DEFAULT_CURVE=Object.freeze({hpGrowth:8,statGrowth:5,mpGrowth:3,baseScale:100});
 const OPENINGS=['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const tune={EASY:{hp:.65,dmg:.72,level:-1},NORMAL:{hp:1,dmg:1,level:0},HARD:{hp:1.28,dmg:1.2,level:1},ELITE:{hp:1.6,dmg:1.36,level:2},BOSS:{hp:2.05,dmg:1.55,level:3}};
 const bounded=(n,min,max)=>Math.max(min,Math.min(max,Math.round(n)));
@@ -41,6 +45,10 @@ export function generateEncounter(party,options={}){
  const terrain=selected('terrain',TERRAIN,'AUTO'),condition=selected('condition',CONDITIONS,'NATURAL'),time=selected('time',TIMES,'DAY'),composition=selected('bossComposition',BOSS_COMPOSITIONS,'AUTO');
  const context=contextPool(biome,terrain,condition,time);
  const difficulty=check(options.difficulty??'NORMAL',DIFFICULTIES.includes(options.difficulty??'NORMAL'),'Unknown difficulty.');
+ const scaling=selected('scaling',SCALING_MODES,'ADAPTIVE');
+ const curve={...DEFAULT_CURVE,...(options.curve??{})};
+ if(options.curve!=null&&(typeof options.curve!=='object'||Array.isArray(options.curve)||Object.keys(options.curve).some(k=>!Object.hasOwn(DEFAULT_CURVE,k))))throw new Error('Invalid scaling curve fields.');
+ for(const k of Object.keys(DEFAULT_CURVE))if(!Number.isFinite(curve[k])||curve[k]<(k==='baseScale'?1:0)||curve[k]>(k==='baseScale'?1000:100))throw new Error('Invalid curve '+k+' (growth 0–100%, base scale 1–1000%).');
  const level=check(options.level,Number.isInteger(options.level)&&options.level>=1&&options.level<=100,'Party level must be an integer from 1 to 100.');
  const opening=check(options.opening??'STANDARD',OPENINGS.includes(options.opening??'STANDARD'),'Unknown opening.');
  const formation=options.formation??true;
@@ -128,6 +136,19 @@ export function generateEncounter(party,options={}){
  for(const [i,a] of enemies.entries()){
   const levelFactor=Math.max(.35,Math.min(3,1+(a.identity.level-enemyLevel)*.055));
   a.hp=a.maxHP=bounded(a.maxHP/weightedTotal*hpBudget*levelFactor,4,1000000);
+  if(scaling!=='ADAPTIVE'){
+   const species=BESTIARY.find(t=>t.id===profile[i].template),base=roleBase[a.identity.role],rank=a.rank;
+   const rankHP=rank==='BOSS'?3:rank==='ELITE'?1.65:1,rankStat=rank==='BOSS'?1.35:rank==='ELITE'?1.15:1;
+   const lv=scaling==='LEVEL'?a.identity.level-1:0,scale=curve.baseScale/100,stat=1+lv*curve.statGrowth/100;
+   const hpFactor=1+lv*curve.hpGrowth/100,mpFactor=1+lv*curve.mpGrowth/100;
+   const magic=a.matk>0;
+   a.hp=a.maxHP=bounded(base.hp*species.variance*rankHP*scale*hpFactor,4,1000000);
+   a.mp=a.maxMP=bounded(a.maxMP*scale*mpFactor,0,1000000);
+   for(const k of ['atk','def','mdef','grd'])a[k]=bounded(base[k]*species.variance*rankStat*scale*stat,k==='atk'?1:0,1000000);
+   a.matk=magic?bounded(base.matk*species.variance*rankStat*scale*stat,1,1000000):0;
+   // Speed progresses more slowly to retain role differences at high level.
+   a.spd=bounded(base.spd*species.variance*(1+lv*curve.statGrowth/400),1,1000000);
+  }
   const o=specifications[i]?.overrides;
   if(o){Object.assign(a,structuredClone(o));if(o.maxHP!==undefined&&o.hp===undefined)a.hp=a.maxHP;if(o.maxMP!==undefined&&o.mp===undefined)a.mp=a.maxMP;}
   profile[i].rank=a.rank;
@@ -137,6 +158,7 @@ export function generateEncounter(party,options={}){
  const probes=options.estimate===false?[]:probeEncounter(config),adjustment='NONE';
  const threat=probes.length===0?'NOT_ESTIMATED':probes.every(p=>p.outcome==='DEFEAT')?'OVERWHELMING':probes.some(p=>p.outcome==='DEFEAT'||p.outcome==='LIMIT'||p.alliesDown>0||p.partyHPPercent<35)?'DANGEROUS':probes.every(p=>p.outcome==='VICTORY'&&p.partyHPPercent>=85)?'LOW':'MODERATE';
  const warnings=['Difficulty is a heuristic, not a guaranteed outcome. Preview and edit before starting.'];
+ if(scaling!=='ADAPTIVE')warnings.push('Party-independent stats; difficulty changes composition/rank. '+(scaling==='FIXED'?'Level is a label for numeric stats; ability availability can still use level.':'Level curve scales the template profile by absolute enemy level.')+' Named stat overrides win.');
  if(!living.some(a=>a.abilities?.some(b=>b.kind==='DAMAGE'&&b.mpCost<=a.mp&&((b.category==='MAGICAL'?a.matk:a.atk)>0))))warnings.push('No living ally has an affordable damaging ability with a positive attack stat.');
  if(party.find(a=>a.player)?.hp===0)warnings.push('Primary player is down; check control mode and party readiness.');
  if(hpRatio<.35)warnings.push('Party HP is very low; consider postponing combat.');
@@ -146,5 +168,5 @@ export function generateEncounter(party,options={}){
  if(boss)warnings.push('Boss composition is explicit; no automatic story trigger or phases.');
  if(probes.some(p=>p.outcome==='LIMIT'))warnings.push('A bounded simulation did not finish; check for stalemate or excessive durability.');
  if(probes.every(p=>p.outcome==='VICTORY'&&p.partyHPPercent>=85)&&probes.length&&difficulty!=='EASY')warnings.push('Both sample policies won comfortably; review difficulty.');
- return {config,preview:{seed,biome,terrain,condition,time,bossComposition:style,family,difficulty,enemySlots:enemies.reduce((n,a)=>n+(a.roundActions??1),0),probes,adjustment,threat,partyLevel:level,enemyLevel,opening,formation,count,partyHPPercent:Math.round(hpRatio*100),partyMPPercent:Math.round(mpRatio*100),readiness:Math.round(readiness*100),enemies:profile.map((p,i)=>({...p,hp:enemies[i].hp,mp:enemies[i].mp,atk:enemies[i].atk,matk:enemies[i].matk,def:enemies[i].def,mdef:enemies[i].mdef,spd:enemies[i].spd,row:enemies[i].row,roundActions:enemies[i].roundActions,resolve:enemies[i].resolve,abilities:enemies[i].abilities.map(b=>b.name)})),warnings}};
+ return {config,preview:{seed,scaling,...(scaling!=='ADAPTIVE'?{curve}:{}),biome,terrain,condition,time,bossComposition:style,family,difficulty,enemySlots:enemies.reduce((n,a)=>n+(a.roundActions??1),0),probes,adjustment,threat,partyLevel:level,enemyLevel,opening,formation,count,partyHPPercent:Math.round(hpRatio*100),partyMPPercent:Math.round(mpRatio*100),readiness:Math.round(readiness*100),enemies:profile.map((p,i)=>({...p,hp:enemies[i].hp,mp:enemies[i].mp,atk:enemies[i].atk,matk:enemies[i].matk,def:enemies[i].def,mdef:enemies[i].mdef,spd:enemies[i].spd,row:enemies[i].row,roundActions:enemies[i].roundActions,resolve:enemies[i].resolve,abilities:enemies[i].abilities.map(b=>b.name)})),warnings}};
 }

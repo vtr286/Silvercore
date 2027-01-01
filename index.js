@@ -1,8 +1,9 @@
+import {compactRoster,contextLine,requestInstruction,originalRequest} from './gm-context.js';
 // Standalone sandbox integration. Only SilverCore-owned chat metadata is written.
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
 import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
-import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS} from './generator.js';
+import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES,SCALING_MODES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS} from './generator.js';
 import {parseIdentities} from './identity.js';
 import {parseProposal,proposalDescription,commitProposal,editProposal} from './proposals.js';
 import {buildDraft,buildOutcome,draftFields,draftRequired,outcomeFields,outcomeRequired} from './gm-drafts.js';
@@ -153,7 +154,7 @@ function compact(s,read=false){
     targets:b.targets,...(b.targetGroups?{targetGroups:b.targetGroups}:{}),...(b.targetNotes?{targetNotes:b.targetNotes}:{})
   }));
   return {round:s.round,next:s.next,nextController:s.nextController,actions:s.actions,
-    outcome:s.outcome,...((s.actors.find(a=>a.id===s.next)?.roundActions??1)>1?{nextActionIndex:s.actions}:{}),...(s.controlledAlive.length===0?{controlledAlive:[]}:{}),
+    outcome:s.outcome,...(s.nextController==='GM'?{nextActionIndex:s.actions}:{}),...(s.controlledAlive.length===0?{controlledAlive:[]}:{}),
     ...(read?{sandbox:s.sandbox,version:s.version,encounter:s.encounter,...(s.combatSeed?{combatSeed:s.combatSeed}:{}),opening:s.opening,formation:s.formation,order:s.order,...(s.turnSlots?{turnSlots:s.turnSlots}:{}),done:s.done,pending:s.pending,skipped:s.skipped,controlMode:s.controlMode,controlledIds:s.controlledIds,delegatedActor:s.delegatedActor,playerDown:s.playerDown}:{}),
     ledger:s.ledger,nextAbilities,...(s.unavailableAbilities.length?{unavailableAbilities:s.unavailableAbilities}:{})};
 }
@@ -218,18 +219,15 @@ function clearSync(session){
   const hadPending=session.pendingLocal.length>0;session.syncRequired=false;session.pendingLocal=[];session.handoffDraft=null;session.timelineNote=null;
   if(hadPending)saveSession(session,{pending:[]});
 }
-function rosterIntel(session){
- return session.battle.state(true).actors.map(a=>({id:a.id,name:a.name,side:a.side,affinities:a.affinities,susceptibilities:a.susceptibilities}));
-}
-function contextLine(session){
- return 'Standalone noncanonical sandbox; no campaign initialization or writes. Exact combatants and declared affinities: '+JSON.stringify(rosterIntel(session))+'. Unlisted affinities are NEUTRAL. Do not invent extra combatants, weaknesses, statuses or mechanical movement. Narrate only committed mechanical consequences.';
-}
 function reportState(session,report){
   const r=read(session,report);
-  r.roster=rosterIntel(session);r.sandboxContext='Exact roster; unlisted affinities are NEUTRAL. No campaign state required.';
+  r.roster=compactRoster(session.battle.state(true).actors);r.sandboxContext='Unlisted affinities NEUTRAL; status resistance distinct. No campaign state required.';
   const mode=requestMode();
   if(mode==='PROPOSAL')r.instruction='Draft only using the requested mechanics; wait for human panel review, never execute.';
-  if(mode==='DIALOGUE'||mode==='NARRATION')r.instruction='Read-only narrative; no combat action or campaign writes.';
+  if(mode==='DIALOGUE'||mode==='NARRATION'){
+    r.instruction='Read-only narrative; no combat action or campaign writes.';
+    if(report==='COMPACT'&&mode==='NARRATION'){delete r.state.nextAbilities;delete r.state.unavailableAbilities;r.state.menuOmitted='Narration only.';}
+  }
   if(session.proposal){r.instruction='WAIT: pending proposal requires human panel review.';r.pendingProposal={type:session.proposal.data.type,title:session.proposal.data.title};}
   if(session.syncRequired){
     r.localCommitted=session.pendingLocal.map(({trace,...e})=>e);if(session.timelineNote)r.timelineNote=session.timelineNote;clearSync(session);redraw();
@@ -327,7 +325,7 @@ function panelRetry(req){
 function localLine(entry){
   if(entry.kind==='DELEGATE')return 'R'+entry.round+' '+entry.actor+' delegated this turn';
   const r=entry.result;
-  return 'R'+r.round+' '+r.actor+' '+(entry.kind==='PROPOSAL'?entry.abilityName:r.ability)+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage:'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.targetResults?.length?' | '+r.targetResults.map(t=>t.target+': '+(t.effectiveDamage!==undefined?t.effectiveDamage+' HP lost':t.effectiveHealing!==undefined?'+'+t.effectiveHealing+' HP':'')+' HP '+t.hpAfter).join('; '):'')+(r.events?.length?' | '+r.events.join('; '):'');
+  return 'R'+r.round+' '+r.actor+' '+(entry.kind==='PROPOSAL'?entry.abilityName:r.ability)+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage+(r.effectiveDamage!==undefined&&r.effectiveDamage!==r.damage?' (actual HP lost '+r.effectiveDamage+')':''):'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.targetResults?.length?' | '+r.targetResults.map(t=>t.target+': '+(t.effectiveDamage!==undefined?t.effectiveDamage+' HP lost':t.effectiveHealing!==undefined?'+'+t.effectiveHealing+' HP':'')+' HP '+t.hpAfter).join('; '):'')+(r.events?.length?' | '+r.events.join('; '):'');
 }
 function panelHandoff(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
@@ -338,15 +336,15 @@ function panelHandoff(req){
   if(input.value.trim())return error('DRAFT_EXISTS','Chat input already contains text. Send or clear it first.');
   const local=session.pendingLocal.map(localLine);
   const draft=['(OOC — SilverCore panel handoff. Sandbox only. Do not replay committed actions.',
-    contextLine(session),
+    contextLine(session.battle.state(true).actors,'HANDOFF'),
     ...(session.timelineNote?[session.timelineNote]:[]),
     ...(local.length?['Already committed locally: '+local.join(' / ')]:[]),
     'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
     'Ledger: '+state.ledger.replaceAll('\n','; '),
-    ...((state.actors.find(a=>a.id===state.next)?.roundActions??1)>1?['Multi-slot turn: pass actionIndex '+state.actions+' to SilverCoreAct. Update from each result.']:[]),
+    'Pass actionIndex '+state.actions+' to SilverCoreAct; use state.actions each time.',
     'Legal next: '+state.nextAbilities.map(a=>a.id+' -> '+a.targets.join(' | ')).join(' / '),
     state.controlledAlive.length?'Continue only GM turns until PLAYER or end.':'I authorize continuing GM turns while all controlled actors are down; stop at any PLAYER turn or end.',
-    'Read next actor, round and legal targets from each tool result; never repeat an already acted actor. On error correct once using current state, otherwise stop. Stop at PLAYER, narrate only committed actions. No campaign writes.)'].join('\n');
+    'Use each result’s next/round/actions and legal targets. Correct once on error; otherwise stop. Never replay committed actions.)'].join('\n');
   session.handoffDraft=draft;
   input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
   return {ok:true};
@@ -362,8 +360,8 @@ function prepareRequest(req){
  if(input.value.startsWith('(OOC — SilverCore '))return error('DRAFT_EXISTS','Send or clear the existing SilverCore request first.');
  const token=globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
  const head='(OOC — SilverCore '+req.mode+' request '+token+')';
- const instruction=req.mode==='DIALOGUE'?'Dialogue only. Read SilverCoreState if needed. Do not advance combat or call Act, Delegate or Propose. If a consequential action is requested, ask the player to use Prepare proposal.':req.mode==='PROPOSAL'?'Read SilverCoreState FIRST, before drafting. Use SilverCoreDraftAbility for improvised/reusable abilities or SilverCoreDraftOutcome for escape/negotiation. Use structured parameters, not JSON strings. powerPercent is integer percent (50 = 0.5x, 80 = 0.8x, 100 = 1x, STATUS = 0); never use raw damage. Use coefficientPercent for effect potency and factorPercent for conditional factors (25 = 0.25x, 200 = 2x). DRAIN_MP recipient TARGET or omitted. Actor/round are automatic. On error correct schema/format once only, keeping every requested mechanical value. If requested mechanics exceed engine limits, stop and explain; do not cap, substitute, or remove them without fresh user approval. Do not execute or delegate. Wait for panel approval.':'Read SilverCoreState once, then narrate only committed actions and outcome. No new combat actions, proposals or campaign writes.';
- const draft=[head,instruction,contextLine(session),'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
+ const instruction=requestInstruction(req.mode);
+ const draft=[head,instruction,contextLine(session.battle.state(true).actors,req.mode),'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
  session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,playerText:input.value.trim(),used:false,failures:0};
  input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return {ok:true};
 }
@@ -378,7 +376,7 @@ function propose(session,args,builder=null){
  if((request.failures??0)>=2)return error('PROPOSAL_RETRY_LIMIT','Stop calling proposal tools. Explain the issue and ask the player to prepare a fresh request.');
  try{
   const p=parseProposal(builder?JSON.stringify(builder(args,s)):args.proposalJson,session.battle);
-  session.proposal={id:request.head,revision:session.save.stamp,data:p,editVersion:0,description:proposalDescription(p,session.battle)};request.used=true;request.feedback=null;
+  session.proposal={id:request.head,revision:session.save.stamp,data:p,editVersion:0,originalRequest:originalRequest(latestUserText(),request.head,request.playerText||p.title),description:proposalDescription(p,session.battle)};request.used=true;request.feedback=null;
   redraw();return {ok:true,proposal:p,instruction:'WAIT: player must approve in SilverCore panel. No action has committed.'};
  }catch(e){request.failures=(request.failures??0)+1;const result={...error('INVALID_PROPOSAL',e.message),attemptsRemaining:Math.max(0,2-request.failures),instruction:request.failures>=2?'STOP. Explain the failure; ask for a fresh proposal request.':'Correct schema or format once, preserving every requested mechanical value. If mechanics exceed limits, STOP and explain; never silently cap or substitute.'};request.feedback={message:e.message,attemptsRemaining:result.attemptsRemaining};redraw();return result;}
 }
@@ -391,7 +389,7 @@ function reviewProposal(req){
   const input=document.getElementById('send_textarea');
   if(!input||typeof input.value!=='string')return error('NO_CHAT_INPUT','Chat input unavailable.');
   if(input.value.trim())return error('DRAFT_EXISTS','Send or clear the current chat input first.');
-  input.value=(session.request?.playerText??pending.data.title)+'\nRevision requested: ';
+  input.value=(pending.originalRequest||session.request?.playerText||pending.data.title)+'\nRevision requested: ';
   input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
   session.proposal=null;redraw();return {ok:true};
  }
@@ -458,6 +456,10 @@ function resolve(session,args){
   }
   if(modeOf(args,session)==='DEBUG')r.state=session.battle.state(true);
   const reply=response(r,modeOf(args,session));
+  if(r.ok&&modeOf(args,session)==='COMPACT'&&r.state.nextController==='PLAYER'){
+    delete reply.state.nextAbilities;delete reply.state.unavailableAbilities;
+    reply.state.menuOmitted='Player turn; panel has legal abilities. Read State for full menu.';
+  }
   if(!r.ok&&['STALE_ROUND','ALREADY_ACTED','OUT_OF_TURN'].includes(r.code))reply.instruction=before.nextController==='GM'?'Use current state.next, state.round and listed legal ability/target for one correction; never replay a committed actor. Stop if still rejected.':'STOP: wait for panel-controlled player or ended encounter.';
   return reply;
 }
@@ -491,7 +493,7 @@ function register(){
   registerFunctionTool({
     name:'SilverCoreGenerate',displayName:'SilverCore — Generate Encounter Draft',
     description:'Read-only sandbox draft generation when the player requests it. GM maps narrative context to biome, opening, family and difficulty. BOSS only on explicit player-approved boss intent. partyJson must be an explicit approved allied actor array or full exported editor config (only allies used); never infer or invent party stats, levels or abilities. For lorebook enemies, namedEnemiesJson is an array of objects with exact name, template ID or explicit family, optional species, role, level, lore and overrides. Lore is descriptive, not executed; use structured overrides to preserve known mechanics. Return draft for review and import; do not start an encounter, mutate combat, update trackers or claim balance is guaranteed.',
-    parameters:schema({namedEnemiesJson:{type:'string',description:'Optional JSON array of named enemy specifications (maximum six). Keep exact lore names; explicit family or built-in template ID is required.'},partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},terrain:{type:'string',enum:[...TERRAIN]},condition:{type:'string',enum:[...CONDITIONS]},time:{type:'string',enum:[...TIMES]},bossComposition:{type:'string',enum:[...BOSS_COMPOSITIONS]},enemyNames:{type:'array',items:{type:'string',maxLength:80},maxItems:6},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
+    parameters:schema({namedEnemiesJson:{type:'string',description:'Optional JSON array of named enemy specifications (maximum six). Keep exact lore names; explicit family or built-in template ID is required.'},partyJson:{type:'string',description:'Exact approved party actor array or exported encounter JSON.'},scaling:{type:'string',enum:[...SCALING_MODES]},curve:{type:'object',properties:{hpGrowth:{type:'number',minimum:0,maximum:100},statGrowth:{type:'number',minimum:0,maximum:100},mpGrowth:{type:'number',minimum:0,maximum:100},baseScale:{type:'number',minimum:1,maximum:1000}},additionalProperties:false},level:{type:'integer',minimum:1,maximum:100},biome:{type:'string',enum:[...BIOMES]},family:{type:'string',enum:[...FAMILIES]},terrain:{type:'string',enum:[...TERRAIN]},condition:{type:'string',enum:[...CONDITIONS]},time:{type:'string',enum:[...TIMES]},bossComposition:{type:'string',enum:[...BOSS_COMPOSITIONS]},enemyNames:{type:'array',items:{type:'string',maxLength:80},maxItems:6},difficulty:{type:'string',enum:[...DIFFICULTIES]},opening:{type:'string',enum:['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']},formation:{type:'boolean'},count:{type:'integer',minimum:0,maximum:6},seed:{type:'string',maxLength:80}},['partyJson','level','biome','difficulty']),
     action:asJSON(({partyJson,namedEnemiesJson,...options})=>{
       try{
         if(typeof partyJson!=='string'||new TextEncoder().encode(partyJson).length>180000)throw new Error('Explicit approved party JSON required (maximum 180 KB).');

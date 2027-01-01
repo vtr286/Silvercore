@@ -1,3 +1,124 @@
+SILVERCORE 0.7.0-alpha.1 — PERSISTENT CHARACTER REGISTRY
+======================================================
+Standalone, campaign-agnostic character infrastructure. This is still an
+alpha; the combat engine remains a sandbox. No Multihog, Adventure!,
+Adolion, lorebook or other campaign data is accessed or automatically changed.
+
+Install: back up the old extension folder, exported libraries and chat JSONL,
+then replace the SilverCore folder (keep only one enabled) and refresh.
+Existing combat journals, saved encounter setups, party profiles and ability
+libraries retain their formats and storage keys. They are NOT automatically
+migrated into the roster.
+
+GETTING STARTED
+* Open SilverCore > New encounter > Roster.
+* New character: edit name, optional class, manual level/EXP, HP/MP, all
+  base combat stats, default row, affinities and susceptibilities. Add,
+  edit or remove character-specific abilities using the graphical designer
+  or copy built-in/custom library templates. Save character explicitly.
+  New records have editable starter values; never treat them as canon.
+* Register current draft party: load/edit any existing encounter or party
+  profile in the normal Studio first, then register its allies under a
+  name in Roster. Every ally becomes a NEW character with a stable generated
+  C_ ID, copied stats and skills, manual level 1/EXP 0. Primary and hybrid
+  control settings are mapped to the new IDs; no old profiles are changed.
+* New persistent party: select 1–6 active characters, optional reserves,
+  primary, formation and control mode. In HYBRID, select controlled companions.
+  Saved parties reference character IDs; they use latest saved stats on load.
+* Load a saved party into the current draft. It replaces only allies and
+  party control/formation, not opponents. Review and Start encounter separately
+  in Party/Encounter. Loading deep-copies stats/skills/current HP/MP and
+  never shares mutable data with the registry. Reserves stay out of combat.
+  Invalid or all-downed parties cannot start a battle; downed characters may
+  still be stored. Changed formation or ID collisions are validated.
+* Existing character records may be edited without changing old snapshots.
+  Delete party retains its characters; referenced characters cannot be
+  deleted until removed from all saved parties.
+* Registry backup / import: Export roster JSON, copy it somewhere safe.
+  Restore roster JSON validates the entire document, then asks confirmation
+  before replacing the local roster. Explicit writes check the registry
+  revision; stale editor sessions must reload before saving.
+* Registry is stored on the current browser/origin under a separate key,
+  with up to 100 characters / 50 parties / 2 MB. Cross-device use requires
+  manual export/import. No server synchronization or multi-browser locking.
+
+NOT IN ALPHA.1
+No automatic combat result application, EXP earning, stat growth, equipment,
+inventory, recovery, currencies or campaign integration. Combat results do
+not modify the roster, even on victory. Future alpha releases will provide
+reviewed post-combat application and configurable progression. Character
+record revisions and stable IDs establish the foundation, but encounter
+snapshots do not yet retain a source revision link for result application.
+
+SILVERCORE 0.6.3 — COMPACT ABILITY LIBRARY
+=========================================
+Studio > Abilities: library name, saved library selector and library-wide
+actions are grouped above a searchable custom ability list. Rows show
+name, kind, MP cost and short Edit / Save / Delete buttons. Search matches
+name or ID without changing the draft. Advanced JSON remains collapsed.
+Existing load, merge, save, delete confirmations and actor-copy semantics
+are unchanged. No combat or persistence changes beyond the version label.
+Install as before: back up the old folder and exports, replace the
+SilverCore folder, keep only one version enabled, then refresh.
+
+SILVERCORE 0.6.2 — CONTEXT OPTIMIZATION / SCALING
+================================================
+Standalone, campaign-agnostic JRPG sandbox. Back up the old extension folder,
+chat JSONL and local library exports; replace the SilverCore folder, keep
+only one version enabled, then refresh. Verify 0.6.2 via SilverCoreState
+DEBUG. Combat formulas, saved encounter configurations, checkpoints,
+ability libraries and storage keys remain unchanged.
+
+GM CONTEXT / REVISION
+* Compressed handoff, dialogue, narration and proposal instructions.
+  Declared affinities and status susceptibilities are separate; unlisted
+  affinities remain neutral. Read State still provides the full legal menu;
+  DEBUG retains all actor stats, abilities and traces.
+* Successful COMPACT action results omit the next menu when the next actor
+  is PLAYER (the panel already supplies it). No changes to the journal,
+  actual calculations or engine legality. GM turns always report the
+  current action index, including single-slot actors.
+* Narration prompts omit redundant affinity tables, distinguish failed
+  status rolls from actual applications, require committed outcomes and
+  current statuses only. Dialogue may use DEBUG when recommending unknown
+  ally abilities. These instructions cannot guarantee model compliance.
+* Reject & revise recovers the actual sent player request, including text
+  entered after Prepare proposal. It still rejects without advancing combat.
+* No history mutation, automatic chat deletion, model-side token estimation
+  or third-party extension changes. Old context remains in existing chats.
+  No provider latency/availability guarantees.
+
+ENEMY SCALING
+New encounter > Encounter > Generate encounter > Enemy scaling:
+ADAPTIVE (default): unchanged party-stat/readiness budget from alpha.6.
+LEVEL: party-independent level-1 role/species profiles; absolute local
+  enemy level drives linear growth: base * (1 + (level-1)*growth/100).
+  Defaults HP +8%, ATK/DEF +5%, MP +3% per level. Speed uses one quarter
+  stat growth and is not affected by base stat scale. HP/MP/ATK/MATK/
+  DEF/MDEF/guard base scale defaults to 100%; editable (1–1000%).
+FIXED: same numeric base profiles and rank irrespective of party stats,
+  readiness, level and seed for a given template/role/rank. Level still
+  gates availability of generated abilities. Difficulty can change rank;
+  auto counts and action slots still use party size. For an exact individual
+  enemy use named bestiary overrides (final precedence) or reuse a saved
+  encounter setup. The template profiles are new generic defaults, not
+  imported campaign progression. Preview and edit everything.
+The existing generation seed and combat seed remain separate. Level/fixed
+  modes do not automatically rebalance to the party; threat probes remain
+  bounded estimates. Saved encounter setups contain explicit stats, so no
+  regeneration is required to restore them.
+GM Generate tool supports optional scaling and curve properties.
+
+VERIFICATION
+* 113 automated tests pass, including revision text entered after Prepare,
+  fixed/level stat invariance, growth, overrides and compact metadata.
+* The previous forest battle (26 entries) and mountain battle (27 entries)
+  replayed identically; all results and final states except version matched.
+* Offline reconstruction of the mountain export indicates smaller prompt
+  and tool payloads. Real NanoGPT token use and latency remain to be tested.
+
+EARLIER RELEASE NOTES (0.6.1)
+==============================
 SILVERCORE 0.6.1 — MAINTENANCE RELEASE
 ===================================
 Standalone, campaign-agnostic JRPG sandbox. Adventure!, Adolion, or any
