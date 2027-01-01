@@ -193,3 +193,11 @@
  #silvercore-panel-root .sc-window-controls{max-width:53%}
  #silvercore-panel-root button.sc-tab{padding:5px 8px}
 }
+/* GM review remains visually distinct from committed combat. */
+#silvercore-panel-root .sc-gm-pane{display:flex;flex-direction:column;gap:10px}
+#silvercore-panel-root .sc-proposal-card{border:1px solid var(--sc-accent);background:#29261f;padding:12px;border-radius:8px;display:flex;flex-direction:column;gap:10px}
+#silvercore-panel-root .sc-proposal-card h3{font-size:17px}
+#silvercore-panel-root .sc-proposal-card .sc-help-body{padding:9px;background:var(--sc-bg);border-radius:6px;max-height:300px;overflow:auto}
+#silvercore-panel-root .sc-math{margin-top:7px;padding:7px;background:#1d1d1a;border:1px solid var(--sc-line);border-radius:5px}
+#silvercore-panel-root .sc-math summary{font-size:11px;color:var(--sc-accent);padding:3px}
+#silvercore-panel-root .sc-math-hit{white-space:pre-line;font-size:11px;padding:6px 0;border-top:1px solid var(--sc-line);line-height:1.55}

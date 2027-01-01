@@ -1,6 +1,7 @@
 // Standalone sandbox journal. Replay validates every saved turn against the engine.
 import {createBattle,CONTROL_MODES} from './engine.js';
 import {SCENARIO_IDS} from './scenarios.js';
+import {commitProposal} from './proposals.js';
 import {setupBattle} from './encounter.js';
 export const META_KEY='silvercore_sandbox_v1';
 export const MAX_JOURNAL=1000,MAX_CHECKPOINTS=12;
@@ -37,11 +38,12 @@ export function replaySave(r,key){
  const battle=setupBattle(r.setup);
  const entries=[];
  for(const [index,op] of r.journal.entries()){
-  requireThat(op&&['ACTION','DELEGATE'].includes(op.kind)&&['PANEL','CHAT'].includes(op.source)&&Number.isInteger(op.round)&&typeof op.actor==='string','Invalid journal entry '+index);
+  requireThat(op&&['ACTION','DELEGATE','PROPOSAL'].includes(op.kind)&&['PANEL','CHAT'].includes(op.source)&&Number.isInteger(op.round)&&typeof op.actor==='string','Invalid journal entry '+index);
   const before=battle.state();
-  const result=op.kind==='ACTION'?battle.act({round:op.round,actor:op.actor,ability:op.ability,target:op.target}):battle.delegate({round:op.round,actor:op.actor});
+  if(op.kind==='PROPOSAL')requireThat(op.source==='PANEL'&&op.proposal?.actor===op.actor&&op.proposal?.round===op.round,'Invalid approved proposal journal entry '+index);
+  const result=op.kind==='PROPOSAL'?commitProposal(op.proposal,battle):op.kind==='ACTION'?battle.act({round:op.round,actor:op.actor,ability:op.ability,target:op.target}):battle.delegate({round:op.round,actor:op.actor});
   requireThat(result.ok,'Illegal journal entry '+index+': '+result.code);
-  entries.push({index,op,result,abilityName:before.nextAbilities.find(a=>a.id===op.ability)?.name??op.ability});
+  entries.push({index,op,result,abilityName:op.proposal?.definition?.name??op.proposal?.title??before.nextAbilities.find(a=>a.id===op.ability)?.name??op.ability});
  }
  return {battle,entries};
 }

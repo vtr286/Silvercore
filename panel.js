@@ -33,7 +33,7 @@ function actorCard(a,s,info,inspect,legal=false,chosen=false){
     for(const e of a.statuses??[])effects.append(info(statusLabel(e),statusHelp(e),'sc-status '+(['REGEN','BARRIER','WARD','PROTECT','SHELL','MIGHT','EMPOWER','HASTE','RESOLVE'].includes(e.status)?'sc-good':'sc-bad')));
   }
   if(effects.childElementCount)card.append(effects);
-  if(a.side==='ALLY'){
+  {
     const check=button('Abilities','sc-inspect-button',()=>inspect(a.id));check.setAttribute('aria-label','Inspect '+a.name+' abilities');check.title='View known abilities without taking a turn';card.append(check);
   }
   return card;
@@ -136,21 +136,22 @@ export function installPanel(bridge){
   const panel=el('section','sc-panel');panel.setAttribute('aria-label','SilverCore combat');panel.hidden=true;
   root.append(launcher,panel);document.body.append(root);
   const layout=attachLayout(root,panel);
-  let editing=null,viewTab='Battle';
+  let editing=null,viewTab='Battle',lastProposalId=null,libraryScope='';
+  const traceOpen=new Set();
   let open=false,lastKey=null,lastStamp='',selected=null,target=null,notice='',choicesToken='',logOpen=false,rosterOpen=true,saveOpen=false;
   const help=el('section','sc-help-popup');help.hidden=true;help.setAttribute('role','dialog');help.setAttribute('aria-label','SilverCore information');root.append(help);
-  const inspector=el('section','sc-inspector');inspector.hidden=true;inspector.setAttribute('role','dialog');inspector.setAttribute('aria-label','Party ability inspection');root.append(inspector);
+  const inspector=el('section','sc-inspector');inspector.hidden=true;inspector.setAttribute('role','dialog');inspector.setAttribute('aria-label','Combatant ability inspection');root.append(inspector);
   let inspected=null,inspectionKey=null,expandedAbilities=new Set();
   function closeInspector(){inspector.hidden=true;inspector.replaceChildren();inspected=null;inspectionKey=null;expandedAbilities.clear();}
   function closeHelp(){help.hidden=true;}
   function showInspector(id){
-    const view=bridge.view();if(!view||!view.state.actors.some(a=>a.id===id&&a.side==='ALLY'))return;
+    const view=bridge.view();if(!view||!view.state.actors.some(a=>a.id===id))return;
     if(inspected!==id||inspectionKey!==view.key)expandedAbilities.clear();
     inspected=id;inspectionKey=view.key;closeHelp();updateInspector(view,true);
   }
   function updateInspector(view,focus=false){
     if(!inspected)return;
-    const a=view?.state.actors.find(x=>x.id===inspected&&x.side==='ALLY');
+    const a=view?.state.actors.find(x=>x.id===inspected);
     if(!a||inspectionKey!==view.key){closeInspector();return;}
     const scroll=focus?0:inspector.scrollTop;
     inspector.replaceChildren();
@@ -158,7 +159,7 @@ export function installPanel(bridge){
     label.append(el('strong','',a.name+' · Abilities'),el('small','',a.mp+'/'+a.maxMP+' MP · '+(a.hp===0?'Down':a.controller==='PLAYER'?'Player-controlled':'GM-controlled')));
     const close=button('Close abilities','sc-quiet',closeInspector);head.append(label,close);inspector.append(head);
     const tabs=el('div','sc-inspect-tabs');
-    for(const ally of view.state.actors.filter(x=>x.side==='ALLY')){
+    for(const ally of view.state.actors){
       const tab=button(ally.name,'sc-quiet'+(ally.id===a.id?' sc-selected':''),()=>showInspector(ally.id));tab.setAttribute('aria-pressed',String(ally.id===a.id));tabs.append(tab);
     }
     inspector.append(tabs,el('p','sc-hint','Read only · MP and Silence shown now; legal targets are checked on that character’s turn.'));
@@ -196,10 +197,12 @@ export function installPanel(bridge){
       closeHelp();closeInspector();layout.show(false);root.hidden=!origin;panel.hidden=true;launcher.hidden=!origin;launcher.textContent='SilverCore · New encounter';open=false;lastKey=null;lastStamp='';selected=null;target=null;notice='';logOpen=false;rosterOpen=true;
       launcher.disabled=!!(origin?.error||origin?.busy||!origin?.ready);launcher.title=origin?.error??'Create a standalone encounter';return;
     }
-    const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote}=view;
+    const {key,state:s,busy,entries,panelOnly,syncRequired,ready,revision,saveStatus,checkpoints=[],timelineNote,proposal}=view;
     const cursor={key,revision,round:s.round,actions:s.actions,next:s.next,controller:s.nextController};
-    if(lastKey!==key){viewTab='Battle';closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
-    const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus]);
+    if(lastKey!==key){lastProposalId=null;traceOpen.clear();libraryScope='';viewTab='Battle';closeInspector();lastKey=key;open=true;selected=null;target=null;notice='';logOpen=false;rosterOpen=true;lastStamp='';}
+    if(proposal?.id&&lastProposalId!==proposal.id){open=true;viewTab='GM';panel.scrollTop=0;libraryScope='';}
+    lastProposalId=proposal?.id??null;
+    const stamp=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,busy,panelOnly,syncRequired,ready,entries.length,revision,saveStatus,proposal?.id]);
     if(!force&&stamp===lastStamp)return;
     const token=JSON.stringify([key,s.round,s.actions,s.next,s.nextController,s.delegatedActor,s.outcome,revision]);
     if(token!==choicesToken){choicesToken=token;selected=null;target=null;notice='';}
@@ -239,15 +242,42 @@ export function installPanel(bridge){
     if(saveStatus)panel.append(el('p','sc-save-state',saveStatus));
     if(timelineNote)panel.append(el('p','sc-notice',timelineNote));
     const nav=el('nav','sc-nav');nav.setAttribute('aria-label','Combat sections');
-    for(const [tab,label] of [['Battle','Battle'],['Log','Log · '+entries.length],['Saves','Saves · '+checkpoints.length]]){
+    for(const [tab,label] of [['Battle','Battle'],['GM',proposal?'GM · Review':'GM'],['Log','Log · '+entries.length],['Saves','Saves · '+checkpoints.length]]){
       const b=button(label,'sc-tab',()=>{viewTab=tab;panel.scrollTop=0;render(true)});b.setAttribute('aria-pressed',String(viewTab===tab));nav.append(b);
     }
     panel.append(nav);
     if(notice){const n=el('p','sc-notice',notice);n.setAttribute('role','status');panel.append(n);}
+    const gm=el('section','sc-gm-pane');gm.hidden=viewTab!=='GM';
+    const prep=(name,mode)=>{const b=button(name,'sc-secondary',()=>{
+      const r=bridge.prepareRequest({...cursor,mode});notice=r.ok?'Request prepared. Review the chat input and send.':r.message;
+      if(r.ok)open=false;render(true);
+    });b.disabled=busy||!ready||!!proposal;return b;};
+    if(proposal){
+      const p=proposal.data,review=el('div','sc-proposal-card');
+      review.append(el('div','sc-overline','PENDING HUMAN REVIEW'),el('h3','',p.title),el('p','sc-hint',p.rationale),el('div','sc-help-body',proposal.description));
+      if(p.actor)review.append(el('p','sc-hint','Actor: '+nameOf(s,p.actor)+' · Round '+p.round+' · Action '+p.actionIndex));
+      const decision=(label,choice,cls)=>{const b=button(label,cls,()=>{
+        if(choice==='APPROVE'&&!globalThis.window?.confirm('Commit this proposal? It consumes the current turn.'))return;
+        if(choice==='SAVE'&&!globalThis.window?.confirm('Save this definition to the named local library?'))return;
+        const r=bridge.reviewProposal({...cursor,id:proposal.id,decision:choice,scope:libraryScope});notice=r.ok?(choice==='APPROVE'?'Proposal committed.':choice==='SAVE'?'Ability saved to library.':'Proposal rejected.'):r.message;
+        if(r.ok&&choice==='APPROVE')viewTab='Battle';render(true);
+      });b.disabled=busy||!ready;return b;};
+      if(p.definition){const label=el('label','sc-edit-field');label.append(el('span','','Ability library name (optional for single use)'));const input=el('input');input.type='text';input.value=libraryScope;input.addEventListener('input',()=>libraryScope=input.value);label.append(input);review.append(label,decision('Save ability to library','SAVE','sc-secondary'));}
+      const buttons=el('div','sc-editor-toolbar');
+      if(p.type!=='ABILITY_DRAFT')buttons.append(decision('Approve & execute','APPROVE','sc-primary'));
+      buttons.append(decision('Reject proposal','REJECT','sc-secondary'));review.append(buttons);gm.append(review);
+    }else{
+      gm.append(el('h3','sc-section-title','Interact with the GM'),el('p','sc-hint','Type your request in chat first if desired, then prepare the request and Send. These modes never advance combat automatically.'));
+      if(!s.outcome)gm.append(prep('Prepare dialogue','DIALOGUE'),prep('Prepare proposal','PROPOSAL'));
+      gm.append(prep(s.outcome?'Prepare final narration':'Prepare narration','NARRATION'),el('p','sc-hint','Dialogue is free. Consequential actions require a proposal and explicit approval. Unsaved proposals are discarded on refresh or combat changes.'));
+    }
+    panel.append(gm);
     const combat=el('div','sc-combat-grid');combat.hidden=viewTab!=='Battle';
     const actions=el('section','sc-actions');actions.setAttribute('aria-label','Combat actions');
     if(s.outcome){
-      actions.append(el('p','sc-hint','Encounter complete. Open a new disposable chat to start another sandbox.'));
+      actions.append(el('p','sc-hint','Encounter complete. Request final narration in the GM tab or start a new sandbox.'),prep('Prepare final narration','NARRATION'));
+    }else if(proposal){
+      actions.append(el('p','sc-notice','Review or reject the pending GM proposal before continuing.'),button('Review GM proposal','sc-primary',()=>{viewTab='GM';panel.scrollTop=0;render(true)}));
     }else if(!ready||busy){
       actions.append(el('p','sc-hint',!ready?'Generation safety hooks unavailable; use chat controls.':'GM response in progress. Wait for it to finish or stop it in SillyTavern.'));
     }else if(s.nextController==='PLAYER'){
@@ -329,6 +359,21 @@ export function installPanel(bridge){
         item.append(el('div','sc-log-effect',nameOf(s,result.target)+' · '+(result.effectiveHealing!==undefined?'+'+result.effectiveHealing+' HP':result.effectiveDamage!==undefined?result.effectiveDamage+' HP lost':'Effect')+(result.hpAfter!==undefined?' · '+result.hpAfter+' HP left':'')));
       }
       for(const event of entry.result?.events??[])item.append(el('div','sc-log-effect',event));
+      if(entry.trace){
+        const d=el('details','sc-math');const traceKey=key+':'+entry.index+':'+entry.action;d.open=traceOpen.has(traceKey);d.addEventListener('toggle',()=>d.open?traceOpen.add(traceKey):traceOpen.delete(traceKey));
+        d.append(el('summary','','Calculation details'));
+        const r=entry.trace;d.append(el('div','sc-log-effect','MP: '+r.mpBefore+' → '+r.mpAfter));
+        for(const hit of r.hits??[]){
+          const lines=[(hit.target?nameOf(s,hit.target)+' · ':'')+'Hit '+hit.hit+' · '+hit.category,'Attack '+hit.attackStat+' · raw '+hit.raw+' − defense '+hit.defenseStat+' = '+hit.net,'Affinity '+hit.affinity+' · proficiency ×'+hit.proficiency+' · opening ×'+hit.opening+' · modified '+hit.modified];
+          if(hit.absorbed)lines.push('Absorbed as healing: '+hit.effectiveHealing);
+          else lines.push('Outgoing ×'+hit.outgoing+' · incoming ×'+hit.incoming+' · after Defend '+hit.afterDefend+' − guard '+hit.guard+' − barrier '+hit.barrier+' = '+hit.damage+' ('+hit.effectiveDamage+' HP lost)');
+          lines.push('HP '+hit.hpBefore+' → '+hit.hpAfter);d.append(el('div','sc-math-hit',lines.join('\n')));
+        }
+        for(const t of r.targetResults??[r])if(t.healing!==undefined)d.append(el('div','sc-log-effect',nameOf(s,t.target??r.target)+' · computed heal '+t.healing+' · effective '+t.effectiveHealing+' · HP '+t.hpBefore+' → '+t.hpAfter));
+        if(r.powerFactors)d.append(el('div','sc-log-effect','Conditional power factors: '+r.powerFactors.join(' × ')));
+        for(const t of r.targetResults??[])if(t.powerFactors)d.append(el('div','sc-log-effect',nameOf(s,t.target)+' power factors: '+t.powerFactors.join(' × ')));
+        item.append(d);
+      }
       log.append(item);
     }
     panel.append(log);

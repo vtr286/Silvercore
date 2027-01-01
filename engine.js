@@ -1,5 +1,5 @@
-// SilverCore 0.6.0-alpha.3: deterministic JRPG combat, sandbox only. No I/O.
-export const VERSION = '0.6.0-alpha.3';
+// SilverCore 0.6.0-alpha.4: deterministic JRPG combat, sandbox only. No I/O.
+export const VERSION = '0.6.0-alpha.4';
 const OPENINGS = ['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED'];
 const AFFINITIES = { VERY_WEAK:150, WEAK:125, NEUTRAL:100, RESIST:75, VERY_RESIST:50, IMMUNE:0, ABSORB:100 };
 const FORMS = ['SLASH','PIERCE','BLUNT'];
@@ -254,9 +254,12 @@ export function createBattle(config,control={}) {
   function checkOutcome(events){
     const allies=actors.some(a=>a.side==='ALLY'&&a.hp>0),enemies=actors.some(a=>a.side==='ENEMY'&&a.hp>0);
     if(allies&&enemies)return false;
-    outcome=allies?'VICTORY':'DEFEAT';for(const i of pendingSlots)slotStates[i]='CANCELLED';pending=[];pendingSlots=[];delegatedActor=null;
+    finish(allies?'VICTORY':'DEFEAT',events);return true;
+  }
+  function finish(value,events){
+    outcome=value;for(const i of pendingSlots)slotStates[i]='CANCELLED';pending=[];pendingSlots=[];delegatedActor=null;
     for(const a of actors){a.defending=false;a.statuses=[];cooldowns.get(a.id).clear();}
-    events.push({type:'END',outcome});return true;
+    events.push({type:'END',outcome});
   }
   function newRound(){
     const priority=a=>round===1&&c.opening==='PREEMPTIVE'?(a.side==='ALLY'?0:1):round===1&&c.opening==='AMBUSHED'?(a.side==='ENEMY'?0:1):0;
@@ -538,5 +541,43 @@ export function createBattle(config,control={}) {
     delegatedActor=a.id;
     return {ok:true,delegation:{round,actor:a.id,expires:'AFTER_CURRENT_TURN',actionConsumed:false},state:state()};
   }
-  return Object.freeze({state,act,delegate});
+  // Approval and chat authorization are integration responsibilities. These methods
+  // validate mechanical feasibility; only the panel and journal replay call commit.
+  function temporary(input,commit=false){
+    if(outcome)return fail('BATTLE_OVER','Encounter has ended.');
+    if(input?.round!==round||input.actor!==pending[0]||input.actionIndex!==actions)return fail('STALE_PROPOSAL','Current turn no longer matches.');
+    const source=byId(input.actor);
+    if(!source||source.hp===0)return fail('ILLEGAL_ACTOR','Actor unavailable.');
+    let b;try{b=clone(input.definition);validateAbility(b);b.id='improv_'+actions;while(source.abilities.some(a=>a.id===b.id))b.id+='x';}catch(e){return fail('INVALID_DEFINITION',e.message);}
+    // Temporary moves use their own action-index ID. They cannot carry cooldowns;
+    // the player must judge whether the proposal is fair or duplicates a known skill.
+    if(b.cooldown)return fail('TEMPORARY_COOLDOWN','Single-use moves cannot declare a cooldown.');
+    source.abilities.push(b);
+    let r;
+    try{
+      const problem=validateChoice(source,b.id,input.target);
+      if(problem)r=fail(problem.code,problem.message);
+      else if(commit)r=act({round,actor:source.id,ability:b.id,target:input.target});
+      else r={ok:true,definition:clone(b),target:input.target,targets:['SINGLE','SELF'].includes(b.targetMode??'SINGLE')?[input.target]:targetGroups(source,b)[input.target]};
+    }finally{source.abilities.pop();cooldowns.get(source.id).delete(b.id);}
+    if(r.state)r.state=state();
+    return r;
+  }
+  function resolution(input,commit=false){
+    if(outcome)return fail('BATTLE_OVER','Encounter has ended.');
+    if(input?.round!==round||input.actor!==pending[0]||input.actionIndex!==actions)return fail('STALE_PROPOSAL','Current turn no longer matches.');
+    const source=byId(input.actor), target=byId(input.target);
+    if(!source||source.side!=='ALLY'||source.hp===0)return fail('ILLEGAL_ACTOR','A living ally must spend its turn.');
+    if(!target||target.side===source.side||target.hp===0)return fail('ILLEGAL_TARGET','Choose a living opposing actor for the condition.');
+    if(!['ESCAPED','SURRENDERED','ENEMY_SURRENDERED','NEGOTIATED'].includes(input.outcome))return fail('INVALID_OUTCOME','Unsupported negotiated outcome.');
+    if(!Number.isInteger(input.mpCost)||input.mpCost<0||input.mpCost>source.mp)return fail('INSUFFICIENT_MP','Invalid or unaffordable cost.');
+    try{validateCondition(input.requirements);}catch(e){return fail('INVALID_REQUIREMENT',e.message);}
+    if(!conditionMatches(input.requirements,source,target,round))return fail('REQUIREMENT','Outcome requirements not met.');
+    if(!commit)return {ok:true};
+    const result={round,actor:source.id,ability:'resolution',target:target.id,mpBefore:source.mp,mpAfter:source.mp-input.mpCost,hits:[],events:[],skipped:[],outcome:input.outcome};
+    source.mp-=input.mpCost;done.push(pending.shift());slotStates[pendingSlots.shift()]='DONE';actions++;
+    finish(input.outcome,result.events);lastAction=clone(result);
+    return {ok:true,result:clone(result),state:state()};
+  }
+  return Object.freeze({state,act,delegate,previewImprovised:input=>temporary(input),improvise:input=>temporary(input,true),previewResolution:input=>resolution(input),resolveOutcome:input=>resolution(input,true)});
 }

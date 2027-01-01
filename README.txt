@@ -1,3 +1,99 @@
+SILVERCORE 0.6.0-alpha.4 — GM INTEGRATION FOUNDATION
+===================================================
+Sandbox only. Back up extension and chat saves. Replace the extension
+directory with this package's SilverCore folder; refresh SillyTavern,
+verify 0.6.0-alpha.4 via SilverCoreState DEBUG. Keep only one version.
+Existing alpha.3 and older compatible journals replay unchanged.
+Do not downgrade a save containing PROPOSAL journal entries.
+
+NEW GM TAB
+----------
+Battle, Log, Saves and Studio remain. The GM tab offers three modes:
+* Prepare dialogue: type what you want to say in the chat input before
+  preparing or add it beneath Player request afterward. Send manually.
+  No action, delegation, or proposal tool is permitted in dialogue mode.
+* Prepare proposal: type or add your intent beneath Player request,
+  then Send manually. GM reads State if sync is required, then calls
+  SilverCorePropose with a structured draft. On valid response the panel
+  opens GM review. No turn is spent until Approve & execute, followed
+  by confirmation. Reject proposal discards it. You can optionally
+  save the definition to a named local ability library before approval.
+* Prepare narration: requests narration of already committed local
+  actions without advancing combat (optional immediate narration).
+  GM handoff remains the default batch path. At encounter end,
+  Prepare final narration includes the authoritative ending ledger.
+
+Tagged requests are non-advancing; use the GM tab rather than simply
+typing untagged dialogue if you want enforced free dialogue. The
+existing ordinary untagged chat and panel handoff workflow is unchanged.
+Review uses the current save revision/turn and is disabled during model
+generation. Unapproved proposals are memory-only: refreshing, restoring
+a checkpoint, changing combat, or changing the save revision invalidates
+them. Library saves are deliberately separate from combat checkpoints.
+Use one device at a time; no campaign tracker is written by SilverCore.
+
+PROPOSAL TYPES
+--------------
+IMPROVISE: a single-use validated temporary ability, with exact current
+actor, round, actionIndex, and target token. It uses existing damage,
+healing, statuses, target groups, resource effects and conditions.
+It cannot directly set HP, spawn combatants, add a new status type, run
+scripts, or replace a permanent ability. It spends a turn and MP,
+respects targeting, Silence and status protection. The temporary ID is
+deterministically derived from the action index and removed afterward.
+Bounds: power <=3, <=3 hits, proficiency 0, no cooldown, effects of up
+to 3 duration, flat <=50, coefficient <=1, cap <=100. These are safety
+bounds, NOT a calibrated balance guarantee. Review repeated/improvised
+moves for fairness rather than using them to bypass known cooldowns.
+
+ABILITY_DRAFT: GM supplies a complete validated reusable ability.
+Save ability to library (explicit local scope) or reject; no combat
+turn or actor loadout changes. Assign it via a future Studio encounter
+draft. Request this with an active sandbox. Library storage is local.
+
+OUTCOME: ESCAPED (party escapes), SURRENDERED (party yields),
+ENEMY_SURRENDERED, NEGOTIATED. A living ally spends its current turn;
+the GM proposes a living opponent, an affordable MP cost, and a
+condition tree checked against the current state. Only already-met
+conditions are approved as eligible. The player confirms the result;
+no chance-based escape checks, automatic narrative consequences,
+or campaign rewards are included. Enemy surrender requires human
+approval of the proposed narrative context; the engine checks the
+declared condition, not NPC willingness. Ending clears combat effects.
+
+TEST PLAN
+---------
+1. Start SMOKE, FULL_PARTY. V goes first. Prepare dialogue: "I ask
+   the Raider why he is attacking." Send; confirm no HP/MP/action changes.
+2. GM > Prepare proposal: "V tries a shield feint on the Raider.
+   Propose low physical damage and a 50% chance of Slow, costing 2 MP."
+   Send, inspect title, mechanics, targets and cost. Reject once; no
+   action changes. Request again, approve, verify one committed action.
+3. Log > Calculation details: verify raw damage, defense, affinity,
+   mitigation, guard, barrier and HP change. Reopen or restore the
+   checkpoint and replay the identical proposal to verify seeded roll.
+4. Ask for a reusable ability draft. Save to a named local library;
+   open a new Studio draft and load that library to assign it.
+5. On a living ally turn, request escape or negotiated retreat with
+   an explicit in-game condition; reject invalid requirements. Review
+   then approve an eligible outcome, check Log and final narration.
+   Restore the start checkpoint to verify the encounter is active again.
+
+VALIDATION
+----------
+96/96 automated tests passed (including mock SillyTavern interaction).
+Five supplied sandbox journals (90 entries) replayed exactly against
+alpha.3 apart from the displayed version. Live SillyTavern UI and GM
+model cooperation remain to be tested. The GM cannot approve via
+tools; special request tags enforce non-advance, pending review blocks
+ordinary action calls, and accepted actions are replayable journal
+operations. Other extensions are outside SilverCore's control.
+Campaign visibility configuration, arbitrary battlefield modifications,
+reinforcements and scripted phases remain future work.
+
+Alpha.3 documentation follows for reference.
+===================================================
+
 SILVERCORE 0.6.0-alpha.3 — GRAPHITE INTERFACE / STUDIO
 ===================================================
 Sandbox-only interface release. Replace the existing SilverCore

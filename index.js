@@ -4,6 +4,8 @@ import { getScenario, SCENARIO_IDS } from './scenarios.js';
 import { installPanel } from './panel.js';
 import {generateEncounter,BIOMES,FAMILIES,DIFFICULTIES,TERRAIN,CONDITIONS,TIMES,BOSS_COMPOSITIONS} from './generator.js';
 import {parseIdentities} from './identity.js';
+import {parseProposal,proposalDescription,commitProposal} from './proposals.js';
+import {readAbilityLibrary,writeAbilityLibrary,verifyTemplate} from './abilities.js';
 import {setupBattle} from './encounter.js';
 import {META_KEY,MAX_JOURNAL,newSave,reviseSave,checkpoint,restorePatch,replaySave,chooseSave,storageKey} from './persistence.js';
 const sessions=new Map(),loadErrors=new Map();
@@ -65,8 +67,8 @@ function chatKey(){
 }
 function hydrate(key,r){
   const reconstructed=replaySave(r,key);
-  const entries=reconstructed.entries.map(({index,op,result,abilityName})=>op.kind==='ACTION'
-    ?{kind:'ACTION',source:op.source,abilityName,result:briefResult(result.result),action:result.state.actions,index}
+  const entries=reconstructed.entries.map(({index,op,result,abilityName})=>op.kind!=='DELEGATE'
+    ?{kind:op.kind,source:op.source,abilityName,result:briefResult(result.result),trace:result.result,action:result.state.actions,index}
     :{kind:'DELEGATE',source:op.source,round:op.round,actor:op.actor,index});
   return {key,save:r,battle:reconstructed.battle,report:r.setup.report,playerBoundaryKey:userMessageKey(),
     entries:entries.slice(-150),pendingLocal:entries.filter(e=>r.pending.includes(e.index)),syncRequired:true,handoffDraft:null,panelOnly:r.panelOnly,
@@ -95,7 +97,7 @@ function loadCurrent(){
 function current(){return loadCurrent();}
 function noSession(){return error(loadErrors.has(chatKey())?'SAVE_CONFLICT':'NO_SANDBOX',loadErrors.get(chatKey())??'No sandbox in this chat.');}
 function saveSession(session,patch=null){
-  if(patch)session.save=reviseSave(session.save,patch);
+  if(patch){session.save=reviseSave(session.save,patch);session.proposal=null;}
   const r=session.save,key=session.key;
   let local=false;try{if(globalThis.window?.localStorage){window.localStorage.setItem(storageKey(key),JSON.stringify(r));local=true;}}catch{}
   session.saveStatus=local?'Saved on this browser':'Memory only · local backup unavailable';
@@ -165,7 +167,7 @@ function briefEvent(e){
 }
 function briefResult(r){
   const o={round:r.round,actor:r.actor,ability:r.ability,target:r.target};
-  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter','cooldownReadyRound','powerFactors'])if(r[k]!==undefined)o[k]=r[k];
+  for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','defending','rowAfter','cooldownReadyRound','powerFactors','outcome'])if(r[k]!==undefined)o[k]=r[k];
   if(r.mpBefore!==r.mpAfter)o.mpAfter=r.mpAfter;
   if(r.targetResults)o.targetResults=r.targetResults.map(t=>{const out={target:t.target};for(const k of ['damage','effectiveDamage','healing','effectiveHealing','hpAfter','defeated','powerFactors'])if(t[k]!==undefined)out[k]=t[k];const affinities=[...new Set(t.hits?.map(h=>h.affinity).filter(x=>x&&x!=='NEUTRAL'))];if(affinities.length)out.affinities=affinities;const absorbed=t.hits?.filter(h=>h.absorbed).reduce((n,h)=>n+h.effectiveHealing,0);if(t.hits?.some(h=>h.absorbed))out.absorbedHealing=absorbed;return out;});
   const affinity=r.targetResults?null:r.hits?.[0]?.affinity;if(affinity&&affinity!=='NEUTRAL')o.affinity=affinity;
@@ -192,9 +194,9 @@ function response(r,report='COMPACT',read=false){
 function read(session,report='COMPACT'){
   return response({ok:true,state:session.battle.state(report==='DEBUG')},report,true);
 }
-function record(session,result,source,abilityName){
-  const r=result.result;const {journal,index}=appendJournal(session,{kind:'ACTION',source,round:r.round,actor:r.actor,ability:r.ability,target:r.target});
-  session.entries.push({kind:'ACTION',source,abilityName,result:briefResult(r),action:result.state.actions,index});
+function record(session,result,source,abilityName,proposal=null){
+  const r=result.result;const {journal,index}=appendJournal(session,proposal?{kind:'PROPOSAL',source,round:r.round,actor:r.actor,proposal}:{kind:'ACTION',source,round:r.round,actor:r.actor,ability:r.ability,target:r.target});
+  session.entries.push({kind:proposal?'PROPOSAL':'ACTION',source,abilityName,result:briefResult(r),trace:r,action:result.state.actions,index});
   if(session.entries.length>150)session.entries.shift();
   if(source==='PANEL')markLocal(session,session.entries.at(-1));
   saveSession(session,{journal,pending:session.pendingLocal.map(e=>e.index)});
@@ -217,8 +219,9 @@ function clearSync(session){
 }
 function reportState(session,report){
   const r=read(session,report);
+  if(session.proposal){r.instruction='WAIT: pending proposal requires human panel review.';r.pendingProposal={type:session.proposal.data.type,title:session.proposal.data.title};}
   if(session.syncRequired){
-    r.localCommitted=session.pendingLocal;if(session.timelineNote)r.timelineNote=session.timelineNote;clearSync(session);redraw();
+    r.localCommitted=session.pendingLocal.map(({trace,...e})=>e);if(session.timelineNote)r.timelineNote=session.timelineNote;clearSync(session);redraw();
   }
   return r;
 }
@@ -229,7 +232,7 @@ function syncGuard(session,before,args){
   }
   // An old prompt cannot silently drive a changed local battlefield.
   // Read State publishes all pending local commits once and requires no action.
-  return {...response({...error('SYNC_REQUIRED','Panel changed battle. Read SilverCoreState once before continuing; never replay local actions.'),state:before},modeOf(args,session)),localCommitted:session.pendingLocal,...(session.timelineNote?{timelineNote:session.timelineNote}:{})};
+  return {...response({...error('SYNC_REQUIRED','Panel changed battle. Read SilverCoreState once before continuing; never replay local actions.'),state:before},modeOf(args,session)),localCommitted:session.pendingLocal.map(({trace,...e})=>e),...(session.timelineNote?{timelineNote:session.timelineNote}:{})};
 }
 // User-only encounter creation. No model call or campaign write. One active encounter per chat.
 function panelSetupView(){
@@ -254,7 +257,7 @@ function panelStart(req){
 }
 function panelView(){
   const key=chatKey(),session=current();if(!session)return null;
-  return {key,state:session.battle.state(true),entries:session.entries.slice(),busy:busy(),ready:safetyReady,panelOnly:session.panelOnly,syncRequired:session.syncRequired,revision:session.save.stamp,saveStatus:session.saveStatus,checkpoints:session.save.checkpoints.slice(),timelineNote:session.timelineNote};
+  return {key,state:session.battle.state(true),entries:session.entries.slice(),busy:busy(),ready:safetyReady,panelOnly:session.panelOnly,syncRequired:session.syncRequired,revision:session.save.stamp,saveStatus:session.saveStatus,checkpoints:session.save.checkpoints.slice(),timelineNote:session.timelineNote,proposal:session.proposal??null};
 }
 function validatePanel(req,allowEnded=false){
   const key=chatKey(),session=current();
@@ -268,6 +271,7 @@ function validatePanel(req,allowEnded=false){
 }
 function panelExecute(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(session.proposal)return error('PROPOSAL_PENDING','Review or reject the proposal first.');
   if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached. Restore an earlier checkpoint or start a new chat.');
   if(state.nextController!=='PLAYER')return error('NOT_PLAYER_TURN','This actor belongs to the GM.');
   const ability=state.nextAbilities.find(a=>a.id===req.ability);
@@ -278,6 +282,7 @@ function panelExecute(req){
 }
 function panelDelegate(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(session.proposal)return error('PROPOSAL_PENDING','Review or reject the proposal first.');
   if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
   if(state.nextController!=='PLAYER'||state.next===state.playerId)return error('NOT_DELEGATABLE','Only a controlled companion may be delegated.');
   const r=session.battle.delegate({round:req.round,actor:req.actor});
@@ -311,10 +316,11 @@ function panelRetry(req){
 function localLine(entry){
   if(entry.kind==='DELEGATE')return 'R'+entry.round+' '+entry.actor+' delegated this turn';
   const r=entry.result;
-  return 'R'+r.round+' '+r.actor+' '+r.ability+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage:'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.targetResults?.length?' | '+r.targetResults.map(t=>t.target+': '+(t.effectiveDamage!==undefined?t.effectiveDamage+' HP lost':t.effectiveHealing!==undefined?'+'+t.effectiveHealing+' HP':'')+' HP '+t.hpAfter).join('; '):'')+(r.events?.length?' | '+r.events.join('; '):'');
+  return 'R'+r.round+' '+r.actor+' '+(entry.kind==='PROPOSAL'?entry.abilityName:r.ability)+' -> '+r.target+(r.damage!==undefined?' dmg '+r.damage:'')+(r.effectiveHealing!==undefined?' heal '+r.effectiveHealing:'')+(r.mpAfter!==undefined?' MP '+r.mpAfter:'')+(r.targetResults?.length?' | '+r.targetResults.map(t=>t.target+': '+(t.effectiveDamage!==undefined?t.effectiveDamage+' HP lost':t.effectiveHealing!==undefined?'+'+t.effectiveHealing+' HP':'')+' HP '+t.hpAfter).join('; '):'')+(r.events?.length?' | '+r.events.join('; '):'');
 }
 function panelHandoff(req){
   const {failure,session,state}=validatePanel(req);if(failure)return failure;
+  if(session.proposal)return error('PROPOSAL_PENDING','Review or reject the proposal first.');
   if(state.nextController!=='GM')return error('NOT_GM_TURN','Wait for the next GM turn.');
   const input=document.getElementById('send_textarea');
   if(!input||typeof input.value!=='string')return error('NO_CHAT_INPUT','Chat input unavailable. Type a request to read state and continue.');
@@ -333,6 +339,60 @@ function panelHandoff(req){
   input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
   return {ok:true};
 }
+// Non-advancing chat requests are explicitly prepared by the human panel.
+const requestMode=()=>latestUserText().match(/^\(OOC — SilverCore (DIALOGUE|PROPOSAL|NARRATION) request [a-zA-Z0-9-]+\)/)?.[1]??null;
+function prepareRequest(req){
+ const {failure,session,state}=validatePanel(req,true);if(failure)return failure;
+ if(session.proposal)return error('PROPOSAL_PENDING','Review or reject the pending proposal first.');
+ if(!['DIALOGUE','PROPOSAL','NARRATION'].includes(req.mode))return error('INVALID_MODE','Choose a chat request mode.');
+ if(state.outcome&&req.mode!=='NARRATION')return error('BATTLE_OVER','Use final narration after the encounter.');
+ const input=document.getElementById('send_textarea');if(!input||typeof input.value!=='string')return error('NO_CHAT_INPUT','Chat input unavailable.');
+ if(input.value.startsWith('(OOC — SilverCore '))return error('DRAFT_EXISTS','Send or clear the existing SilverCore request first.');
+ const token=globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+ const head='(OOC — SilverCore '+req.mode+' request '+token+')';
+ const instruction=req.mode==='DIALOGUE'?'Dialogue only. Read SilverCoreState if needed. Do not advance combat or call Act, Delegate or Propose. If a consequential action is requested, ask the player to use Prepare proposal.':req.mode==='PROPOSAL'?'Read SilverCoreState first if sync is required. Use SilverCorePropose once to draft the requested mechanics. Do not execute or delegate. Wait for panel approval.':'Read SilverCoreState once, then narrate only committed actions and outcome. No new combat actions, proposals or campaign writes.';
+ const draft=[head,instruction,'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
+ session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,used:false};
+ input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return {ok:true};
+}
+function propose(session,args){
+ if(!session)return noSession();
+ const request=session.request,s=session.battle.state();
+ if(!request||request.mode!=='PROPOSAL'||!latestUserText().startsWith(request.head+'\n')||request.used)
+  return error('PROPOSAL_REQUEST_REQUIRED','Prepare and send a fresh proposal request from the panel.');
+ if(request.round!==s.round||request.actions!==s.actions||request.next!==s.next)return error('STALE_PROPOSAL','Combat changed; prepare a new request.');
+ if(session.syncRequired)return error('SYNC_REQUIRED','Read SilverCoreState before proposing.');
+ if(session.proposal)return error('PROPOSAL_PENDING','Player must review or reject the existing proposal.');
+ try{
+  const p=parseProposal(args.proposalJson,session.battle);
+  session.proposal={id:request.head,revision:session.save.stamp,data:p,description:proposalDescription(p,session.battle)};request.used=true;
+  redraw();return {ok:true,proposal:p,instruction:'WAIT: player must approve in SilverCore panel. No action has committed.'};
+ }catch(e){return error('INVALID_PROPOSAL',e.message);}
+}
+function reviewProposal(req){
+ const {failure,session}=validatePanel(req);if(failure)return failure;
+ const pending=session.proposal;
+ if(!pending||pending.id!==req.id||pending.revision!==session.save.stamp)return error('STALE_PROPOSAL','Proposal no longer matches current combat.');
+ if(req.decision==='REJECT'){session.proposal=null;redraw();return {ok:true};}
+ if(req.decision==='SAVE'){
+  try{
+   if(!pending.data.definition)throw new Error('No reusable ability definition in this proposal.');
+   const definition=verifyTemplate(pending.data.definition),items=readAbilityLibrary(window.localStorage,req.scope);
+   if(items.some(a=>a.id===definition.id))throw new Error('Library already contains this ability ID.');
+   writeAbilityLibrary(window.localStorage,req.scope,[...items,definition]);
+   if(pending.data.type==='ABILITY_DRAFT')session.proposal=null;
+   redraw();return {ok:true};
+  }catch(e){return error('LIBRARY_ERROR',e.message);}
+ }
+ if(req.decision!=='APPROVE'||pending.data.type==='ABILITY_DRAFT')return error('INVALID_APPROVAL','Save a reusable ability draft or reject it.');
+ if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
+ try{
+  const p=pending.data,r=commitProposal(p,session.battle);
+  if(!r.ok)return error(r.code,r.message);
+  record(session,r,'PANEL',p.definition?.name??p.title,p);session.playerBoundaryKey=userMessageKey();session.proposal=null;redraw();
+  return {ok:true};
+ }catch(e){return error('INVALID_PROPOSAL',e.message);}
+}
 function connectPanel(){
   if(typeof document==='undefined')return;
   const {eventSource,event_types:t}=context();
@@ -343,10 +403,11 @@ function connectPanel(){
     if(t.GENERATION_STOPPED)eventSource.on(t.GENERATION_STOPPED,()=>{generationGate.finished();redraw();});
     if(t.CHAT_CHANGED)eventSource.on(t.CHAT_CHANGED,()=>{activeKey=null;redraw();});
   }
-  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff,checkpoint:panelCheckpoint,restore:panelRestore,retrySave:panelRetry,setupView:panelSetupView,start:panelStart});
+  panel=installPanel({view:panelView,execute:panelExecute,delegate:panelDelegate,setPanelOnly:panelLock,handoff:panelHandoff,checkpoint:panelCheckpoint,restore:panelRestore,retrySave:panelRetry,setupView:panelSetupView,start:panelStart,prepareRequest,reviewProposal});
 }
 function resolve(session,args){
   if(!session)return noSession();
+  if(requestMode()||session.proposal)return error('REVIEW_OR_DIALOGUE','This request is non-advancing. Wait for panel review or a fresh ordinary combat handoff.');
   if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
   const before=session.battle.state();
   const marker=userMessageKey();
@@ -418,6 +479,12 @@ function register(){
     action:asJSON(({details,report})=>current()?reportState(current(),details===true?'DEBUG':modeOf({report},current())):noSession()),stealth:false,
   });
   registerFunctionTool({
+    name:'SilverCorePropose',displayName:'SilverCore — Draft GM Proposal',
+    description:'Only after a player sends Prepare proposal from the panel. Read SilverCoreState if needed. Draft one proposal for human approval, NEVER execute it. JSON: {type:IMPROVISE|ABILITY_DRAFT|OUTCOME,title,rationale}. IMPROVISE adds actor,round,actionIndex,target,definition (full alpha.2 ability schema; proficiency 0, power <=3, <=3 hits, no cooldown, known statuses; exact target token). ABILITY_DRAFT adds definition only, for reusable library review. OUTCOME adds actor,round,actionIndex,target (living opponent),outcome ESCAPED (party escapes)|SURRENDERED (party yields)|ENEMY_SURRENDERED|NEGOTIATED,mpCost,requirements (condition tree; e.g. {subject:SOURCE,metric:HP_PERCENT,op:LTE,value:40}). Outcomes consume a living ally turn; engine checks conditions, player approves. For a new temporary mechanic express it as an IMPROVISE ability using existing effects. No arbitrary stat edits, actor spawning, scripting, campaign writes, or hidden action. Full ability fields: id,name,kind,power,mpCost,proficiency; DAMAGE category,form,element,range,hits; STATUS targetSide,range,spell,effects; optional targetMode,maxTargets,requirements,powerModifiers,effects. On success stop and tell player to review in panel.',
+    parameters:schema({proposalJson:{type:'string',maxLength:12000}},['proposalJson']),
+    shouldRegister:()=>Boolean(current()&&!current().battle.state().outcome),action:asJSON(args=>propose(current(),args)),stealth:false,
+  });
+  registerFunctionTool({
     name:'SilverCoreAct',displayName:'SilverCore — Resolve Action',
     description:'Resolve one legal nextAbilities action using exact round, next actor, listed target token (exact string: actor ID, comma-separated selected IDs, FRONT/BACK for row or ALL for all). targetGroups lists affected actors; one action costs MP once. Narrate per-target results and effects. Multi-slot enemies require actionIndex equal to current state.actions (nextActionIndex in COMPACT); follow next after every success. PLAYER requires fresh explicit user choice; GM chooses independently. Continue GM turns sequentially to PLAYER/end; pause if all controlled down unless user authorizes. Never narrate rejected/uncommitted actions or alter campaign. Use ledger/events, no invented math. Delegation uses SilverCoreDelegate. Combat control does not grant NPC speech/thought control. Panel actions already committed; SYNC_REQUIRED means read State; PANEL_ONLY means wait for player tap.',
     parameters:schema({round:{type:'integer',minimum:1},actor:{type:'string'},ability:{type:'string'},target:{type:'string'},actionIndex:{type:'integer',minimum:0},report:{type:'string',enum:modes}},['round','actor','ability','target']),
@@ -431,6 +498,7 @@ function register(){
     action:asJSON(args=>{
       const session=current();
       if(!session)return noSession();
+      if(requestMode()||session.proposal)return error('REVIEW_OR_DIALOGUE','Non-advancing request or pending proposal.');
       if(journalFull(session))return error('JOURNAL_FULL','Sandbox journal limit reached.');
       const before=session.battle.state();
       const marker=userMessageKey();

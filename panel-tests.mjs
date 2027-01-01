@@ -196,6 +196,42 @@ test('panel integration: direct actions, locks, sync, handoff, delegation and ch
  assert.ok(visible(root).some(n=>n.textContent==='Winter Verdict · DAMAGE'));
  vclick('Validate draft');assert.match(root.textContent,/Valid · 6 actors/);
  vclick('Cancel');assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeDesign);
+ // Alpha.4: explicit tagged requests are non-advancing; model proposals are review-only.
+ ctx.chatId='five';emit('chat');push('START new');assert.equal((await call('SilverCoreStart',{confirmation:'SILVERCORE_SANDBOX',scenario:'SMOKE',controlMode:'FULL_PARTY'})).ok,true);
+ const prop=async p=>call('SilverCorePropose',{proposalJson:JSON.stringify(p)});
+ const base={type:'IMPROVISE',title:'Shield feint',rationale:'Distract the Raider',round:1,actionIndex:0,actor:'V',target:'E1',definition:{id:'shield_feint',name:'Shield Feint',kind:'DAMAGE',category:'PHYSICAL',form:'BLUNT',element:null,range:'MELEE',hits:1,mpCost:2,power:.5,proficiency:0,effects:[{status:'SLOW',duration:1,condition:'ON_DAMAGE',chance:50}]}};
+ assert.equal((await prop(base)).code,'PROPOSAL_REQUEST_REQUIRED');
+ const sendPrepared=()=>{push(input.value);input.value='';};
+ const reopen=()=>{const l=visible(root).find(n=>n.className==='sc-launch');if(l)l.click();};
+ vclick('GM');input.value='Ask the Raider to surrender.';vclick('Prepare dialogue');assert.match(input.value,/Ask the Raider to surrender/);sendPrepared();
+ assert.equal((await act(1,'V','attack','E1')).code,'REVIEW_OR_DIALOGUE');assert.equal((await prop(base)).code,'PROPOSAL_REQUEST_REQUIRED');assert.equal((await state()).state.actions,0);
+ reopen();vclick('Prepare proposal');sendPrepared();
+ assert.equal((await prop({...base,definition:{...base.definition,mpCost:200}})).code,'INVALID_PROPOSAL');
+ const beforeProposal=JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1);
+ assert.ok((await prop(base)).ok);assert.equal(JSON.stringify(ctx.chatMetadata.silvercore_sandbox_v1),beforeProposal);
+ assert.equal((await prop(base)).code,'PROPOSAL_REQUEST_REQUIRED');assert.equal((await act(1,'V','attack','E1')).code,'REVIEW_OR_DIALOGUE');
+ vclick('Reject proposal');assert.equal((await state()).state.actions,0);
+ vclick('Prepare proposal');sendPrepared();assert.ok((await prop(base)).ok);
+ fieldVisible('Ability library name (optional for single use)','Alpha4 library');vclick('Save ability to library');
+ assert.match(storage.get('silvercore.abilities.v1:Alpha4%20library'),/shield_feint/);
+ vclick('Approve & execute');assert.equal((await state()).state.actions,1);assert.equal((await state()).state.actors.find(a=>a.id==='V').mp,10);
+ assert.equal((await state()).state.actors.find(a=>a.id==='V').abilities.some(a=>a.id==='shield_feint'||a.id.startsWith('improv_')),false);
+ assert.equal(ctx.chatMetadata.silvercore_sandbox_v1.journal[0].kind,'PROPOSAL');
+ const {replaySave}=await import('./persistence.js');let proposalSave=ctx.chatMetadata.silvercore_sandbox_v1;assert.equal(replaySave(proposalSave,proposalSave.key).battle.state(true).ledger,(await state()).state.ledger);
+ vclick('Log · 1');assert.ok(visible(root).some(n=>n.textContent==='Calculation details'));
+ // Restore, then test an outcome and non-advancing final narration.
+ visible(root).find(n=>n.className==='sc-tab'&&n.textContent.startsWith('Saves · ')).click();vclick('Restore');
+ assert.equal((await state()).state.actions,0);vclick('GM');vclick('Prepare proposal');sendPrepared();await state();
+ const libraryDraft={type:'ABILITY_DRAFT',title:'Future ability',rationale:'Reusable only',definition:{...base.definition,id:'future_feint'}};
+ assert.ok((await prop(libraryDraft)).ok);assert.equal(visible(root).some(n=>n.textContent==='Approve & execute'),false);
+ fieldVisible('Ability library name (optional for single use)','Alpha4 library');vclick('Save ability to library');
+ assert.match(storage.get('silvercore.abilities.v1:Alpha4%20library'),/future_feint/);assert.equal((await state()).state.actions,0);
+ vclick('Prepare proposal');sendPrepared();await state();
+ const end={type:'OUTCOME',title:'Withdraw safely',rationale:'Player approves withdrawal',round:1,actionIndex:0,actor:'V',target:'E1',outcome:'ESCAPED',mpCost:1,requirements:{subject:'SOURCE',metric:'HP_PERCENT',op:'LTE',value:1}};
+ assert.equal((await prop(end)).code,'INVALID_PROPOSAL');end.requirements.value=100;assert.ok((await prop(end)).ok);
+ vclick('Approve & execute');let ended=await state();assert.equal(ended.state.outcome,'ESCAPED');assert.equal(ended.state.actions,1);assert.equal(ended.state.actors.find(a=>a.id==='V').mp,11);
+ proposalSave=ctx.chatMetadata.silvercore_sandbox_v1;assert.equal(replaySave(proposalSave,proposalSave.key).battle.state().outcome,'ESCAPED');
+ vclick('Prepare final narration');sendPrepared();assert.equal((await act(1,'V','attack','E1')).code,'REVIEW_OR_DIALOGUE');
  ctx.chatId='one';emit('chat');assert.equal(root.hidden,false);assert.equal((await state()).state.actions,6);
  // Fresh module instance simulates reload; remove old panel and local cache to test server metadata.
  body.children=body.children.filter(n=>n!==root);for(const k of storage.keys())if(k.startsWith('silvercore.sandbox.v1:'))storage.delete(k);
