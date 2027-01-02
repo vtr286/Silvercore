@@ -1,3 +1,4 @@
+import {validateScene,validatePersonas} from './scene.js';
 // Standalone sandbox journal. Replay validates every saved turn against the engine.
 import {createBattle,CONTROL_MODES} from './engine.js';
 import {SCENARIO_IDS} from './scenarios.js';
@@ -36,6 +37,8 @@ export function validateSave(r,key){
 export function replaySave(r,key){
  validateSave(r,key);
  const battle=setupBattle(r.setup);
+ if(r.setup.scene!==undefined)validateScene(r.setup.scene);
+ if(r.setup.personas!==undefined)validatePersonas(r.setup.personas,battle.state().actors);
  const entries=[];
  for(const [index,op] of r.journal.entries()){
   requireThat(op&&['ACTION','DELEGATE','PROPOSAL'].includes(op.kind)&&['PANEL','CHAT'].includes(op.source)&&Number.isInteger(op.round)&&typeof op.actor==='string','Invalid journal entry '+index);

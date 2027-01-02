@@ -1,3 +1,6 @@
+ALPHA.3: See INSTALL_ALPHA3.txt in the archive root for upgrade instructions and changes.
+The remaining text documents the previous alpha.2 feature set.
+
 SILVERCORE 0.7.0-alpha.2 — UNIFIED CHARACTERS & FIELDING
 =====================================================
 Standalone, campaign-agnostic. No campaign writes or automatic combat

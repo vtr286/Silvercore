@@ -1,9 +1,10 @@
+import {validateScene,validatePersonas} from './scene.js';
 import {validateCustom} from './encounter.js';
 const KEY='silvercore.encounter-setups.v1';
 export function validateSetup(p){
  if(!p||typeof p.name!=='string'||!p.name.trim()||p.name.length>80||!p.control||!p.config)throw new Error('Enter a setup name (1–80 characters), config and control settings.');
  validateCustom(p.config,p.control);
- return structuredClone({name:p.name.trim(),config:p.config,control:p.control});
+ return structuredClone({name:p.name.trim(),config:p.config,control:p.control,...(p.scene!==undefined?{scene:validateScene(p.scene)}:{}),...(p.personas!==undefined?{personas:validatePersonas(p.personas,p.config.actors)}:{})});
 }
 export function encounterSetups(storage){
  const raw=storage.getItem(KEY);if(raw===null)return [];

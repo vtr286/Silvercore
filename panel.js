@@ -24,7 +24,7 @@ function meter(label,value,max,kind){
 }
 function actorCard(a,s,info,inspect,legal=false,chosen=false){
   const card=el('article','sc-unit'+(a.id===s.next?' sc-current':'')+(a.hp===0?' sc-down':'')+(legal?' sc-legal':'')+(chosen?' sc-chosen':''));
-  const line=el('div','sc-unit-title');line.append(el('strong','',a.name),el('span','sc-id',a.id));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
+  const line=el('div','sc-unit-title');line.append(el('strong','',a.name));line.append(info(a.name+' stats',actorHelp(a)));card.append(line);
   const meta=el('div','sc-unit-meta');meta.append(el('span','',(s.formation?a.row:'')+(a.rank&&a.rank!=='NORMAL'?' · '+a.rank:'')+((a.roundActions??1)>1?' · '+a.roundActions+' slots/R':'')) ,el('span','',a.controller==='PLAYER'?'YOU':'GM'));card.append(meta);if(a.identity)card.append(el('div','sc-hint',a.identity.species+' · '+a.identity.family+' · '+a.identity.role+' · Lv '+a.identity.level));
   card.append(meter('HP',a.hp,a.maxHP,a.hp/a.maxHP<=.25?'sc-low':'sc-hp'));
   if(a.maxMP>0)card.append(meter('MP',a.mp,a.maxMP,'sc-mp'));

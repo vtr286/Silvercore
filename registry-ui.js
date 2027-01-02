@@ -1,3 +1,4 @@
+import {sharedRegistry,SHARED_KEY} from './shared-registry.js';
 import {readRegistry,writeRegistry,parseRegistry,newCharacter,newParty,putCharacter,putParty,deleteCharacter,deleteParty,registerDraftParty,snapshotParty,setCharacterLock,duplicateCharacter,saveFieldedLineup} from './registry.js';
 import {blankAbility} from './encounter.js';
 import {instantiateAbility,describeAbility} from './abilities.js';
@@ -10,13 +11,29 @@ const stats=[['hp','Current HP'],['maxHP','Max HP'],['mp','Current MP'],['maxMP'
 
 // The UI retains a local editing document and commits only through explicit buttons.
 export function renderRoster(pane,{state,storage,field,checkbox,render,report,host,templates,draft,control,verify,loadParty,fieldMember,withdrawMember,clearMembers,setPrimary,setFormation,setMode,setRow,setCompanion,ensureClean}){
- const safe=fn=>()=>{try{fn()}catch(e){report(e.message)}};
- const reload=()=>{state.doc=readRegistry(storage);state.char=null;state.party=null;state.raw='';render()};
+ state.shared??=storage.getItem(SHARED_KEY)==='true';
+ const safe=fn=>()=>{if(state.busy)return;try{fn()}catch(e){report(e.message)}};
+ const run=(operation,finish)=>{
+  if(!state.shared)return finish(operation());
+  state.busy=true;render();
+  return Promise.resolve().then(operation).then(value=>{state.busy=false;finish(value)}).catch(e=>{state.busy=false;state.error=e.message;report(e.message);render()});
+ };
+ const read=()=>state.shared?sharedRegistry():readRegistry(storage);
+ const persist=(next,revision)=>state.shared?sharedRegistry('write',{registry:next,expectedRevision:revision}):writeRegistry(storage,next,revision);
+ const reload=()=>run(read,result=>{state.doc=result;state.error=null;state.char=null;state.party=null;state.raw='';render()});
+ const connect=()=>{
+  state.busy=true;render();
+  sharedRegistry().then(result=>{storage.setItem(SHARED_KEY,'true');state.shared=true;state.doc=result;state.error=null;state.busy=false;state.char=null;state.party=null;state.raw='';report('Shared registry connected. Local backup is retained.');render()}).catch(e=>{state.busy=false;report(e.message);render()});
+ };
+ const disconnect=()=>{if(!window.confirm('Switch to the independent browser-local roster? Shared records will not be changed.'))return;storage.removeItem(SHARED_KEY);state.shared=false;state.doc=null;state.error=null;state.char=null;state.party=null;state.raw='';render()};
+ if(state.busy){pane.append(el('p','sc-notice','Contacting shared registry…'));return;}
+ if(state.shared&&!state.doc&&!state.error){state.busy=true;pane.append(el('p','sc-notice','Loading shared registry…'));sharedRegistry().then(result=>{state.doc=result;state.busy=false;render()}).catch(e=>{state.error=e.message;state.busy=false;report(e.message);render()});return;}
+ if(state.shared&&state.error){pane.append(el('p','sc-notice','Shared registry paused: '+state.error),btn('Retry / reload shared registry',safe(()=>{if((state.char||state.party)&&!window.confirm('Reload server data and discard unsaved edits?'))return;reload()})),btn('Use browser-local registry',safe(disconnect)));return;}
  try{state.doc??=readRegistry(storage)}catch(e){
   pane.append(el('p','sc-notice','Cannot read the character registry: '+e.message),btn('Retry registry load',safe(reload)));return;
  }
  const doc=state.doc;
- const save=(next,msg,clearImport=false)=>{state.doc=writeRegistry(storage,next,doc.revision);if(clearImport)state.importName='';state.char=null;state.party=null;state.raw='';report(msg);render()};
+ const save=(next,msg,clearImport=false)=>run(()=>persist(next,doc.revision),result=>{state.doc=result;if(clearImport)state.importName='';state.char=null;state.party=null;state.raw='';report(msg);render()});
  const ask=message=>window.confirm(message);
  const beginChar=c=>{if(c.locked)throw new Error('Unlock this character before editing.');state.char=copy(c);state.party=null;state.aff=JSON.stringify(c.actor.affinities,null,2);state.sus=JSON.stringify(c.actor.susceptibilities??{},null,2);state.chosen='';render()};
  const beginParty=p=>{state.party=copy(p);state.char=null;render()};
@@ -33,6 +50,10 @@ export function renderRoster(pane,{state,storage,field,checkbox,render,report,ho
    const l=el('label','sc-edit-field'),input=el('textarea','sc-edit-json');l.append(el('span','',label),input);input.rows=4;input.value=state[key];input.addEventListener('input',()=>state[key]=input.value);mechanics.append(l);
   }
   pane.append(mechanics);
+  const identity=el('details','sc-details');identity.append(el('summary','','Narrative profile (optional)'),el('p','sc-hint','Used for GM dialogue and narration; no mechanical effect. 500 characters per field.'));
+  for(const [key,title] of [['personality','Personality'],['background','Background'],['speechStyle','Speaking style']]){
+   const label=el('label','sc-edit-field'),input=el('textarea','sc-edit-json');input.rows=2;input.maxLength=500;input.value=c.persona?.[key]??'';input.addEventListener('input',()=>{c.persona??={};c.persona[key]=input.value});label.append(el('span','',title),input);identity.append(label);
+  }pane.append(identity);
   const skills=el('section','sc-editor-group');skills.append(el('strong','','Abilities ('+a.abilities.length+')'));
   const design=(initial,index)=>mountAbilityDesigner(host,{initial,heading:'Character ability',onCancel:render,onApply:next=>{
     if(a.abilities.some((x,i)=>i!==index&&x.id===next.id))throw new Error('Duplicate ability ID.');
@@ -107,11 +128,15 @@ export function renderRoster(pane,{state,storage,field,checkbox,render,report,ho
  const saveLine=btn('Save lineup',safe(()=>{verify();const next=saveFieldedLineup(doc,draft,control(),state.lineupName??'');save(next,'Saved lineup references registered characters; temporary overrides were not saved.')}));saveLine.disabled=!allies.length||allies.some(a=>!doc.characters.some(c=>c.id===a.id));lineup.append(saveLine);fielded.append(lineup);
  pane.append(fielded);
  const top=el('div','sc-editor-toolbar');
- top.append(btn('New character',safe(()=>beginChar(newCharacter(doc))),'sc-primary'),btn('New persistent party',safe(()=>beginParty(newParty(doc)))),btn('Reload registry',safe(()=>{if(ask('Reload the registry from this browser?'))reload()})));
+ top.append(btn('New character',safe(()=>beginChar(newCharacter(doc))),'sc-primary'),btn('New persistent party',safe(()=>beginParty(newParty(doc)))),btn('Reload registry',safe(()=>{if(ask('Reload the active registry?'))reload()})));
+ const sync=el('div','sc-editor-toolbar');
+ sync.append(el('strong','',state.shared?'Shared registry · server':'Registry · this browser'),btn(state.shared?'Use browser-local registry':'Connect shared registry',safe(state.shared?disconnect:connect)));
+ if(state.shared&&doc.revision===0&&!doc.characters.length)sync.append(btn('Publish local roster to empty server',safe(()=>{const local=readRegistry(storage);if(!local.characters.length)throw new Error('No local characters to publish.');if(ask('Copy the local roster to the empty shared registry? Local backup stays intact.'))save(local,'Local roster published.')})));
+ pane.append(sync);
  pane.append(top,el('p','sc-hint','Saved characters · '+doc.characters.length+' characters · '+doc.parties.length+' parties. No automatic campaign or combat updates.'));
  const importDraft=el('details','sc-details');importDraft.append(el('summary','','Register current draft party'),el('p','sc-hint','Copies all current draft allies into new character records, with new stable IDs, level 1 and EXP 0. No existing records are changed. The new characters are fielded in this draft.'),field('Registered character group',state.importGroup??'',v=>state.importGroup=v),field('New persistent party name',state.importName??'',v=>state.importName=v),btn('Register draft party',safe(()=>{
   verify();if(!ask('Create new persistent records from this draft party?'))return;
-  const next=registerDraftParty(doc,draft,control(),state.importName??'',state.importGroup??'');const snapshot=snapshotParty(next.registry,next.party.id,draft);state.doc=writeRegistry(storage,next.registry,doc.revision);state.importName='';state.char=null;state.party=null;state.raw='';loadParty(snapshot);
+  const next=registerDraftParty(doc,draft,control(),state.importName??'',state.importGroup??'');const snapshot=snapshotParty(next.registry,next.party.id,draft);return run(()=>persist(next.registry,doc.revision),result=>{state.doc=result;state.importName='';state.char=null;state.party=null;state.raw='';loadParty(snapshot)});
  })));pane.append(importDraft);
  const groups=[...new Set(doc.characters.map(c=>c.group||'Ungrouped'))].sort();if(state.group&&!groups.includes(state.group))state.group='';
  const charList=el('div','sc-library-list'),search=el('input','sc-library-search');search.type='search';search.placeholder='Search characters…';search.value=state.search??'';search.setAttribute('aria-label','Search characters');
@@ -126,14 +151,14 @@ export function renderRoster(pane,{state,storage,field,checkbox,render,report,ho
    const duplicateName=doc.characters.filter(x=>x.actor.name===a.name&&(x.group||'')===(c.group||'')).length>1;
    if(duplicateName)name.append(el('div','sc-library-meta',c.id));
    const display=a.name+(c.group?' ('+c.group+')':'')+(duplicateName?' · '+c.id:'');
-   const fieldBtn=rowButton(fielded?'Withdraw':'Field',display,()=>{const latest=readRegistry(storage);if(latest.revision!==doc.revision)throw new Error('Registry changed. Reload before fielding.');if(fielded)withdrawMember(c.id);else fieldMember(doc,c.id);});
+   const fieldBtn=rowButton(fielded?'Withdraw':'Field',display,()=>{return run(read,latest=>{if(latest.revision!==doc.revision)throw new Error('Registry changed. Reload before fielding.');if(fielded)withdrawMember(c.id);else fieldMember(doc,c.id);});});
    fieldBtn.disabled=!fielded&&allies.length>=6;
    const manage=el('details','sc-character-manage');manage.append(el('summary','','Manage'));
    const menu=el('div','sc-library-actions'),edit=rowButton('Edit',display,()=>beginChar(c)),remove=rowButton('Delete',display,()=>{if(ask('Delete '+display+'? Saved parties must not reference this character.'))save(deleteCharacter(doc,c.id),'Character deleted.');});
    edit.disabled=remove.disabled=c.locked;
    menu.append(edit,rowButton('Duplicate',display,()=>beginChar(duplicateCharacter(doc,c.id))),rowButton(c.locked?'Unlock':'Lock',display,()=>{
     if(!ask((c.locked?'Unlock ':'Lock ')+display+'? This changes protection of the saved record, not its combat snapshots.'))return;
-    state.doc=setCharacterLock(storage,c.id,!c.locked,doc.revision);report(c.locked?'Character unlocked.':'Character locked.');render();
+    return run(()=>state.shared?sharedRegistry('lock',{id:c.id,locked:!c.locked,expectedRevision:doc.revision}):setCharacterLock(storage,c.id,!c.locked,doc.revision),result=>{state.doc=result;report(c.locked?'Character unlocked.':'Character locked.');render()});
    }),remove);manage.append(menu);acts.append(fieldBtn,manage);row.append(name,acts);charList.append(row);
   }
  };
@@ -146,10 +171,11 @@ export function renderRoster(pane,{state,storage,field,checkbox,render,report,ho
   name.append(el('strong','',p.name),el('div','sc-library-meta',p.active.map(id=>doc.characters.find(c=>c.id===id).actor.name).join(', ')+' · '+p.reserves.length+' reserve'));
   if(doc.parties.filter(x=>x.name===p.name).length>1)name.append(el('div','sc-library-meta',p.id));
   const display=doc.parties.filter(x=>x.name===p.name).length>1?p.name+' ('+p.id+')':p.name;
-  acts.append(rowButton('Load',display,()=>{ensureClean();const latest=readRegistry(storage);if(latest.revision!==doc.revision)throw new Error('Registry changed. Reload before loading a party.');const next=snapshotParty(doc,p.id,draft);if(!ask('Replace draft allies and party control with '+p.name+'? The registry and live battle remain unchanged.'))return;loadParty(next);}),rowButton('Edit',display,()=>beginParty(p)),rowButton('Delete',display,()=>{if(ask('Delete saved party '+p.name+'? Characters are retained.'))save(deleteParty(doc,p.id),'Saved party deleted.')}));row.append(name,acts);pane.append(row);
+  acts.append(rowButton('Load',display,()=>{ensureClean();return run(read,latest=>{if(latest.revision!==doc.revision)throw new Error('Registry changed. Reload before loading a party.');const next=snapshotParty(doc,p.id,draft);if(!ask('Replace draft allies and party control with '+p.name+'? The registry and live battle remain unchanged.')){render();return;}loadParty(next)});}),rowButton('Edit',display,()=>beginParty(p)),rowButton('Delete',display,()=>{if(ask('Delete saved party '+p.name+'? Characters are retained.'))save(deleteParty(doc,p.id),'Saved party deleted.')}));row.append(name,acts);pane.append(row);
  }
  const transfer=el('details','sc-details');transfer.append(el('summary','','Registry backup / import'));
  const raw=el('textarea','sc-edit-json');raw.rows=8;raw.value=state.raw??'';raw.setAttribute('aria-label','Roster JSON');raw.addEventListener('input',()=>state.raw=raw.value);
- transfer.append(el('p','sc-hint','Export the entire local registry and keep a copy. Import replaces only the roster after validation and confirmation.'),raw,btn('Export roster JSON',safe(()=>{const current=readRegistry(storage);raw.value=state.raw=JSON.stringify(current,null,2);report('Copy registry JSON to a safe place.')})),btn('Restore roster JSON',safe(()=>{const next=parseRegistry(raw.value);if(ask('Replace all saved roster characters and parties with this backup? Export your current roster first.'))save(next,'Registry restored. Existing battles and profiles unchanged.');})));
+ transfer.append(el('p','sc-hint','Export the entire active registry and keep a copy. Import replaces only the roster after validation and confirmation.'),raw,btn('Export roster JSON',safe(()=>{return run(read,current=>{raw.value=state.raw=JSON.stringify(current,null,2);if(state.shared)render();report('Copy registry JSON to a safe place.')})})),btn('Restore roster JSON',safe(()=>{const next=parseRegistry(raw.value);if(ask('Replace all saved roster characters and parties with this backup? Export your current roster first.'))save(next,'Registry restored. Existing battles and profiles unchanged.');})));
+ if(state.shared)transfer.append(btn('Export browser-local backup',safe(()=>{raw.value=state.raw=JSON.stringify(readRegistry(storage),null,2);report('Copy the independent browser-local backup.')})));
  pane.append(transfer);
 }

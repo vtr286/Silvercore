@@ -1,3 +1,4 @@
+import {sceneLine,personaLine,validateScene,validatePersonas} from './scene.js';
 import {compactRoster,contextLine,requestInstruction,originalRequest} from './gm-context.js';
 // Standalone sandbox integration. Only SilverCore-owned chat metadata is written.
 import { createBattle, VERSION, CONTROL_MODES } from './engine.js';
@@ -221,10 +222,11 @@ function clearSync(session){
 }
 function reportState(session,report){
   const r=read(session,report);
-  r.roster=compactRoster(session.battle.state(true).actors);r.sandboxContext='Unlisted affinities NEUTRAL; status resistance distinct. No campaign state required.';
+  r.encounterContext=sceneLine(session.save.setup,session.battle.state().encounter);r.roster=compactRoster(session.battle.state(true).actors);r.sandboxContext='Unlisted affinities NEUTRAL; status resistance distinct. No campaign state required.';
   const mode=requestMode();
   if(mode==='PROPOSAL')r.instruction='Draft only using the requested mechanics; wait for human panel review, never execute.';
   if(mode==='DIALOGUE'||mode==='NARRATION'){
+    if(personaLine(session.save.setup))r.characterProfiles=personaLine(session.save.setup);
     r.instruction='Read-only narrative; no combat action or campaign writes.';
     if(report==='COMPACT'&&mode==='NARRATION'){delete r.state.nextAbilities;delete r.state.unavailableAbilities;r.state.menuOmitted='Narration only.';}
   }
@@ -256,11 +258,13 @@ function panelStart(req){
  if(prior&&req.confirm!==true)return error('CONFIRMATION_REQUIRED','Confirm replacement of the current encounter and its checkpoints.');
  const setup={scenario:req.scenario,mode:req.mode,companionIds:req.companionIds??[],report:'COMPACT',...(req.scenario==='CUSTOM'?{config:req.config}:{})};
  try{
+  if(req.scene!==undefined)setup.scene=validateScene(req.scene);
+  if(req.personas!==undefined)setup.personas=validatePersonas(req.personas,req.config?.actors??[]);
   const battle=setupBattle(setup);
   const fresh=newSave(key,setup);
   // Preserve save lineage so other device copies can detect the newer encounter.
   const save=prior?reviseSave(prior.save,{setup:fresh.setup,journal:[],checkpoints:fresh.checkpoints,panelOnly:true,pending:[]}):{...fresh,panelOnly:true};
-  const session={key,save,battle,report:'COMPACT',playerBoundaryKey:userMessageKey(),entries:[],pendingLocal:[],syncRequired:true,handoffDraft:null,panelOnly:true,timelineNote:'New SilverCore encounter. Earlier combat narration is not authoritative. Read current state before acting.'};
+  const session={key,save,battle,report:'COMPACT',playerBoundaryKey:userMessageKey(),entries:[],pendingLocal:[],syncRequired:true,handoffDraft:null,panelOnly:true,timelineNote:'New SilverCore encounter. Earlier encounter locations, combatants and narration are not authoritative. Read current state before acting.'};
   sessions.set(key,session);saveSession(session);redraw();return {ok:true};
  }catch(e){return error('INVALID_ENCOUNTER',e.message);}
 }
@@ -336,7 +340,7 @@ function panelHandoff(req){
   if(input.value.trim())return error('DRAFT_EXISTS','Chat input already contains text. Send or clear it first.');
   const local=session.pendingLocal.map(localLine);
   const draft=['(OOC — SilverCore panel handoff. Sandbox only. Do not replay committed actions.',
-    contextLine(session.battle.state(true).actors,'HANDOFF'),
+    contextLine(session.battle.state(true).actors,'HANDOFF'),sceneLine(session.save.setup,state.encounter),
     ...(session.timelineNote?[session.timelineNote]:[]),
     ...(local.length?['Already committed locally: '+local.join(' / ')]:[]),
     'Authoritative: Round '+state.round+', next '+state.next+' (GM), '+state.actions+' actions.',
@@ -361,7 +365,7 @@ function prepareRequest(req){
  const token=globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
  const head='(OOC — SilverCore '+req.mode+' request '+token+')';
  const instruction=requestInstruction(req.mode);
- const draft=[head,instruction,contextLine(session.battle.state(true).actors,req.mode),'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
+ const draft=[head,instruction,contextLine(session.battle.state(true).actors,req.mode),sceneLine(session.save.setup,state.encounter),...(['DIALOGUE','NARRATION'].includes(req.mode)&&personaLine(session.save.setup)?[personaLine(session.save.setup)]:[]),'Authoritative: Round '+state.round+', '+state.actions+' actions, next '+(state.next??'ended')+', outcome '+(state.outcome??'none')+'.','Ledger: '+state.ledger.replaceAll('\n','; '),...(session.timelineNote?[session.timelineNote]:[]),...(session.pendingLocal.length?['Already committed locally: '+session.pendingLocal.map(localLine).join(' / ')]:[]),'Player request:',input.value.trim()].join('\n');
  session.request={head,mode:req.mode,round:state.round,actions:state.actions,next:state.next,playerText:input.value.trim(),used:false,failures:0};
  input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();return {ok:true};
 }

@@ -1,3 +1,4 @@
+import {validatePersona} from './scene.js';
 // Browser-local roster. No campaign or combat journals are read or written here.
 import {validateCustom,blankActor} from './encounter.js';
 import {getScenario} from './scenarios.js';
@@ -21,7 +22,7 @@ export function newCharacter(registry,source=blankActor('ALLY',[])){
 }
 export function newParty(registry){return {id:newId('P',registry.parties),revision:1,name:'New party',active:[],reserves:[],primaryId:'',formation:true,mode:'FULL_PARTY',companionIds:[]}}
 export function validateCharacter(c){
- keys(c,['id','revision','className','group','locked','level','exp','actor'],'character');
+ keys(c,['id','revision','className','group','locked','level','exp','actor','persona'],'character');
  check(validId(c.id,'C')&&integer(c.revision,1,Number.MAX_SAFE_INTEGER),'Invalid character identity or revision.');
  check(typeof c.className==='string'&&c.className.length<=80&&integer(c.level,1,1000000)&&integer(c.exp,0,Number.MAX_SAFE_INTEGER),'Invalid class, level or EXP.');
  check(!Object.hasOwn(c,'group')||(typeof c.group==='string'&&c.group.length<=80),'Invalid character group.');
@@ -32,7 +33,7 @@ export function validateCharacter(c){
  // A downed character can be stored even if it cannot fight alone.
  const opponent=getScenario('SMOKE').actors.find(a=>a.side==='ENEMY');
  validateCustom({name:'Character validation',opening:'STANDARD',formation:true,actors:[{...a,hp:Math.max(1,a.hp),player:true},opponent]},{mode:'SOLO',companionIds:[]});
- return {...copy(c),group:c.group??'',locked:c.locked??false};
+ const persona=c.persona===undefined?undefined:validatePersona(c.persona);return {...copy(c),group:c.group??'',locked:c.locked??false,...(persona===undefined?{}:{persona})};
 }
 export function validateParty(p,characters){
  keys(p,['id','revision','name','active','reserves','primaryId','formation','mode','companionIds'],'party');

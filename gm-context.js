@@ -10,7 +10,7 @@ export function contextLine(actors,mode){
  return rules+' '+sides+'. '+(list.length?'Affinities: '+list.join(', ')+'. ':'')+'Unlisted affinities are NEUTRAL; status resistance is not damage resistance. Recommend only available legal skills.';
 }
 export function requestInstruction(mode){
- if(mode==='DIALOGUE')return 'Dialogue only; SilverCoreState if needed (DEBUG for unknown ally skills when recommending attacks). No action, delegation or proposal. Consequential actions require panel approval.';
+ if(mode==='DIALOGUE')return 'Dialogue only; read SilverCoreState for new/restored encounters or if needed (DEBUG for unknown ally skills when recommending attacks). No action, delegation or proposal. Do not narrate surrender, withdrawal or battle end as accomplished until committed. Consequential actions require panel approval.';
  if(mode==='NARRATION')return 'Read SilverCoreState once; narrate committed events/outcome only. No actions, proposals or campaign writes.';
  return 'Read SilverCoreState first. SilverCoreDraftAbility or SilverCoreDraftOutcome only (structured parameters). powerPercent/coefficientPercent/factorPercent: integer percentages (80=0.8x; STATUS=0). Actor/cursor automatic. DRAIN_MP TARGET or omit. Correct schema once, never change requested mechanics; if impossible stop and explain. Wait for human approval.';
 }

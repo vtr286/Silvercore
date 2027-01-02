@@ -1,3 +1,4 @@
+import {sceneFromPreview,validateScene,validatePersonas} from './scene.js';
 import {fieldCharacter} from './registry.js';
 import {renderRoster} from './registry-ui.js';
 import {profiles,saveProfile,deleteProfile} from './profiles.js';
@@ -18,7 +19,8 @@ export function createEditor(host,origin,callbacks){
  let studioTab='Encounter',transferRaw='',setupsOpen=false;const rosterUI={};let legacyOpen=false,overridesOpen=false;
  let abilityLibraryOpen=true,abilityScope='',abilitySearch='',abilityRaw='[]',customAbilities=[],chosenAbilities=new Map(),profileName='',setupName='';
  try{abilityScope=window.localStorage.getItem('silvercore.last-library')??'';if(abilityScope){customAbilities=readAbilityLibrary(window.localStorage,abilityScope);abilityRaw=JSON.stringify(customAbilities,null,2);}}catch(e){notice='Library could not auto-load: '+e.message;}
- let freshCombatForGenerator=true,generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',scaling:'ADAPTIVE',curve:{...DEFAULT_CURVE},level:1,count:0,seed:''},preview=null;
+ let freshCombatForGenerator=true,generatorOpen=true,gen={biome:'FOREST',terrain:'AUTO',condition:'NATURAL',time:'DAY',bossComposition:'AUTO',family:'AUTO',difficulty:'NORMAL',scaling:'ADAPTIVE',curve:{...DEFAULT_CURVE},level:1,count:0,seed:''},preview=null,scene={},personas={};
+ const currentPersonas=()=>validatePersonas(Object.fromEntries(Object.entries(personas).filter(([id])=>draft.actors.some(a=>a.id===id&&a.side==='ALLY'))),draft.actors);
  const rerender=()=>render();
  const field=(title,value,set,options)=>{const label=el('label','sc-edit-field');label.append(el('span','',title));
   const n=el(options?'select':'input');if(options){for(const v of options){const o=el('option','',v===null?'None':String(v));o.value=v===null?'__NONE__':String(v);n.append(o)}n.value=value===null?'__NONE__':String(value)}
@@ -37,30 +39,30 @@ export function createEditor(host,origin,callbacks){
  const loadLibrary=()=>{const next=readAbilityLibrary(window.localStorage,abilityScope);customAbilities=next;abilityRaw=JSON.stringify(customAbilities,null,2);window.localStorage.setItem('silvercore.last-library',abilityScope.trim());};
  const mergeLibrary=(items,replace=false)=>{customAbilities=mergeAbilityLibrary(window.localStorage,abilityScope,items,{replace});abilityRaw=JSON.stringify(customAbilities,null,2);window.localStorage.setItem('silvercore.last-library',abilityScope.trim());};
  const clearRoster=()=>{picked.clear();pending.clear();expanded.clear();chosenAbilities.clear()};
- const loadSetup=(config,c)=>{validateCustom(config,c);draft=copy(config);mode=c.mode;clearRoster();for(const a of draft.actors)if((c.companionIds??[]).includes(a.id))picked.add(a);preview=null;};
+ const loadSetup=(config,c,metadata={},preserveScene=false)=>{validateCustom(config,c);draft=copy(config);mode=c.mode;clearRoster();for(const a of draft.actors)if((c.companionIds??[]).includes(a.id))picked.add(a);preview=null;if(!preserveScene){scene=validateScene(metadata.scene??{});personas=validatePersonas(metadata.personas??{},draft.actors);}};
  let message;
  function render(){
   host.replaceChildren();
   const panes={},nav=el('nav','sc-nav sc-studio-nav');nav.setAttribute('aria-label','Studio sections');
   for(const name of ['Encounter','Characters','Enemies','Abilities','Bestiary','JSON']){
-    const b=btn(name,()=>{studioTab=name;render()},'sc-tab');b.setAttribute('aria-pressed',String(studioTab===name));nav.append(b);
+    const b=btn(name,()=>{if(rosterUI.busy){report('Wait for the shared registry request to finish.');return;}studioTab=name;render()},'sc-tab');b.setAttribute('aria-pressed',String(studioTab===name));nav.append(b);
     const pane=el('section','sc-studio-pane');pane.hidden=studioTab!==name;panes[name]=pane;
   }
   const content=el('div','sc-editor-scroll');content.append(...Object.values(panes));host.append(nav,content);
   const top=el('div','sc-editor-toolbar');
-  for(const id of SCENARIO_IDS)top.append(btn('Load '+id,()=>{if(!globalThis.window?.confirm('Replace the editor draft with '+id+'?'))return;draft=getScenario(id);preview=null;clearRoster();notice='Preset loaded into the draft.';render()}));
+  for(const id of SCENARIO_IDS)top.append(btn('Load '+id,()=>{if(!globalThis.window?.confirm('Replace the editor draft with '+id+'?'))return;draft=getScenario(id);preview=null;scene={};personas={};clearRoster();notice='Preset loaded into the draft.';render()}));
   panes.Encounter.append(top,el('p','sc-hint','Edit a preset or import encounter JSON. Changes remain a draft until Start encounter.'));
   const setups=el('details','sc-details');setups.open=setupsOpen;setups.addEventListener('toggle',()=>setupsOpen=setups.open);setups.append(el('summary','','Reusable encounter setups'),el('p','sc-hint','Save the entire starting encounter: both sides, HP/MP, abilities, formation, opening, seed and control. Loading edits the draft only.'),field('Encounter setup name',setupName,v=>setupName=v));
   let savedSetups=[];try{savedSetups=encounterSetups(window.localStorage)}catch(e){setups.append(el('p','sc-hint',e.message))}
-  setups.append(btn('Save encounter setup',()=>{try{verify();const name=setupName.trim(),exists= savedSetups.some(x=>x.name===name);if(exists&&!window.confirm('Replace saved encounter setup '+name+'?'))return;saveSetup(window.localStorage,{name,config:copy(draft),control:control()},{replace:exists});notice='Encounter setup saved locally.';render()}catch(e){report(e.message)}}));
-  for(const p of savedSetups){const r=el('div','sc-editor-toolbar');r.append(el('strong','',p.name),btn('Load setup '+p.name,()=>{try{if(!window.confirm('Replace the entire editor draft with '+p.name+'?'))return;loadSetup(p.config,p.control);setupName=p.name;notice='Encounter setup loaded. Live battle unchanged.';render()}catch(e){report(e.message)}}),btn('Delete setup '+p.name,()=>{try{if(!window.confirm('Delete saved encounter setup '+p.name+'?'))return;deleteSetup(window.localStorage,p.name);notice='Saved setup deleted.';render()}catch(e){report(e.message)}}));setups.append(r)}
-  if(origin.setup)setups.append(btn('Copy current encounter setup',()=>{try{if(!window.confirm('Copy the original encounter including starting HP/MP and enemy loadouts?'))return;const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);loadSetup(cfg,{mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]});notice='Original encounter copied. Save or modify it before starting.';render()}catch(e){report(e.message)}}));
+  setups.append(btn('Save encounter setup',()=>{try{verify();const name=setupName.trim(),exists= savedSetups.some(x=>x.name===name);if(exists&&!window.confirm('Replace saved encounter setup '+name+'?'))return;saveSetup(window.localStorage,{name,config:copy(draft),control:control(),scene:validateScene(scene),personas:currentPersonas()},{replace:exists});notice='Encounter setup saved locally.';render()}catch(e){report(e.message)}}));
+  for(const p of savedSetups){const r=el('div','sc-editor-toolbar');r.append(el('strong','',p.name),btn('Load setup '+p.name,()=>{try{if(!window.confirm('Replace the entire editor draft with '+p.name+'?'))return;loadSetup(p.config,p.control,p);setupName=p.name;notice='Encounter setup loaded. Live battle unchanged.';render()}catch(e){report(e.message)}}),btn('Delete setup '+p.name,()=>{try{if(!window.confirm('Delete saved encounter setup '+p.name+'?'))return;deleteSetup(window.localStorage,p.name);notice='Saved setup deleted.';render()}catch(e){report(e.message)}}));setups.append(r)}
+  if(origin.setup)setups.append(btn('Copy current encounter setup',()=>{try{if(!window.confirm('Copy the original encounter including starting HP/MP and enemy loadouts?'))return;const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);loadSetup(cfg,{mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]},origin.setup);notice='Original encounter copied. Save or modify it before starting.';render()}catch(e){report(e.message)}}));
   panes.Encounter.append(setups);
   const basics=el('div','sc-edit-grid');
   basics.append(field('Encounter name',draft.name,v=>draft.name=v),field('Opening',draft.opening,v=>draft.opening=v,['STANDARD','PREEMPTIVE','AMBUSHED','FLANKING','ENCIRCLED']),field('Control mode',mode,v=>{mode=v;render()},['SOLO','FULL_PARTY','HYBRID']),checkbox('Use front/back formation',draft.formation,v=>draft.formation=v),field('Combat seed (blank = fixed default)',draft.combatSeed??'',v=>{if(v)draft.combatSeed=v;else delete draft.combatSeed}));
   const seedButtons=el('div','sc-editor-toolbar');
   seedButtons.append(btn('Fresh combat seed',()=>{draft.combatSeed=makeSeed();notice='New combat seed selected; stored with the encounter.';render()}),btn('Use fixed default seed',()=>{delete draft.combatSeed;notice='Fixed default combat seed selected.';render()}));
-  panes.Encounter.append(basics,seedButtons);
+  panes.Encounter.append(basics,field('Location / scene name (optional)',scene.location??'',v=>scene.location=v),el('p','sc-hint',Object.entries(scene).filter(([k,v])=>k!=='location'&&v).map(([k,v])=>k+': '+v).join(' · ')||'No generated environment selected.'),seedButtons);
   const generate=el('details','sc-details sc-generator');generate.open=generatorOpen;generate.addEventListener('toggle',()=>generatorOpen=generate.open);
   generate.append(el('summary','','Generate encounter'),el('p','sc-hint','Uses the draft party exactly as entered. Edit HP/MP, stats and abilities in Characters first. Choose the environment and difficulty; the GM decides whether combat fits the story.'));
   const genFields=el('div','sc-edit-grid');
@@ -93,7 +95,7 @@ export function createEditor(host,origin,callbacks){
     const chosenSeed=fresh?makeSeed():gen.seed;
     const result=generateEncounter(draft.actors.filter(a=>a.side==='ALLY'),{...gen,namedEnemies:parseIdentities(namedRaw),seed:chosenSeed,opening:draft.opening,formation:draft.formation});
     if(!globalThis.window?.confirm('Replace only the enemies in this editor draft? Your party and live encounter remain unchanged.'))return;
-    gen.seed=result.preview.seed;preview=result.preview;
+    gen.seed=result.preview.seed;preview=result.preview;scene=sceneFromPreview(result.preview);
     for(const a of draft.actors.filter(a=>a.side==='ENEMY')){expanded.delete(a);for(const b of a.abilities)expanded.delete(b)}
     draft={...draft,name:result.config.name,actors:[...draft.actors.filter(a=>a.side==='ALLY'),...result.config.actors.filter(a=>a.side==='ENEMY')]};
     if(freshCombatForGenerator)draft.combatSeed=makeSeed();
@@ -165,22 +167,22 @@ export function createEditor(host,origin,callbacks){
   profile.append(btn('Save party profile',()=>{try{if(pending.size)throw new Error('Fix invalid JSON fields first.');const name=profileName.trim();if(saved.some(x=>x.name===name)&&!window.confirm('Replace this party profile?'))return;
     saveProfile(window.localStorage,{name,actors:copy(draft.actors.filter(a=>a.side==='ALLY')),formation:draft.formation,control:control()});notice='Party profile saved.';render()}catch(e){report(e.message)}}));
   for(const p of saved){const r=el('div','sc-editor-toolbar');r.append(el('strong','',p.name),btn('Load '+p.name,()=>{try{if(!window.confirm('Replace draft allies with '+p.name+'?'))return;
-    const updated={...draft,formation:p.formation,actors:[...copy(p.actors),...draft.actors.filter(a=>a.side==='ENEMY')]};validateCustom(updated,p.control);draft=updated;mode=p.control.mode;clearRoster();for(const a of draft.actors)if(p.control.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party profile loaded.';render()}catch(e){report(e.message)}}),btn('Delete '+p.name,()=>{if(window.confirm('Delete this saved profile?')){try{deleteProfile(window.localStorage,p.name);render()}catch(e){report(e.message)}}}));profile.append(r);}
+    const updated={...draft,formation:p.formation,actors:[...copy(p.actors),...draft.actors.filter(a=>a.side==='ENEMY')]};validateCustom(updated,p.control);draft=updated;personas={};mode=p.control.mode;clearRoster();for(const a of draft.actors)if(p.control.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party profile loaded.';render()}catch(e){report(e.message)}}),btn('Delete '+p.name,()=>{if(window.confirm('Delete this saved profile?')){try{deleteProfile(window.localStorage,p.name);render()}catch(e){report(e.message)}}}));profile.append(r);}
   if(origin.setup){profile.append(btn('Use current encounter starting party',()=>{try{if(!window.confirm('Copy the current encounter’s original starting allies (not current combat HP/MP)?'))return;
-    const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);const next={...draft,formation:cfg.formation,actors:[...copy(cfg.actors.filter(a=>a.side==='ALLY')),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};validateCustom(next,c);draft=next;mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);notice='Original party loadout copied.';render()}catch(e){report(e.message)}}));}
+    const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);const next={...draft,formation:cfg.formation,actors:[...copy(cfg.actors.filter(a=>a.side==='ALLY')),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};validateCustom(next,c);draft=next;personas=copy(origin.setup.personas??{});mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);notice='Original party loadout copied.';render()}catch(e){report(e.message)}}));}
   if(origin.setup&&origin.partyCondition){profile.append(btn('Carry current party HP/MP',()=>{try{
     if(!window.confirm('Copy the original party loadouts with current HP/MP? Temporary states and cooldowns are not carried.'))return;
     const cfg=origin.setup.scenario==='CUSTOM'?origin.setup.config:getScenario(origin.setup.scenario);
     const next={...draft,formation:cfg.formation,actors:[...copyPartyCondition(cfg,origin.partyCondition),...draft.actors.filter(a=>a.side==='ENEMY')]};const c={mode:origin.setup.mode,companionIds:origin.setup.companionIds??[]};
-    validateCustom(next,c);draft=next;mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party copied with current HP/MP. Review before starting.';render()
+    validateCustom(next,c);draft=next;personas=copy(origin.setup.personas??{});mode=c.mode;clearRoster();for(const a of draft.actors)if(c.companionIds.includes(a.id))picked.add(a);preview=null;notice='Party copied with current HP/MP. Review before starting.';render()
   }catch(e){report(e.message)}}));}
   const templates=[...builtInAbilities().map(x=>({key:'Built-in · '+x.name+' ('+x.id+')',ability:x})),...customAbilities.map(x=>({key:'Custom · '+x.name+' ('+x.id+')',ability:x}))];
   const ensureClean=()=>{if(pending.size)throw new Error('Fix invalid JSON fields before replacing the draft.');};
   const getAlly=id=>{const a=draft.actors.find(x=>x.side==='ALLY'&&x.id===id);if(!a)throw new Error('Ally is no longer fielded.');return a};
-  const withdrawMember=(id,rerender=true)=>{const a=getAlly(id);draft.actors=draft.actors.filter(x=>x!==a);picked.delete(a);expanded.delete(a);chosenAbilities.delete(a);pending.delete(a);for(const b of a.abilities){pending.delete(b);expanded.delete(b)};const remaining=draft.actors.filter(x=>x.side==='ALLY');if(remaining.length&&!remaining.some(x=>x.player)){remaining[0].player=true;picked.delete(remaining[0])}preview=null;if(rerender)render()};
+  const withdrawMember=(id,rerender=true)=>{const a=getAlly(id);delete personas[id];draft.actors=draft.actors.filter(x=>x!==a);picked.delete(a);expanded.delete(a);chosenAbilities.delete(a);pending.delete(a);for(const b of a.abilities){pending.delete(b);expanded.delete(b)};const remaining=draft.actors.filter(x=>x.side==='ALLY');if(remaining.length&&!remaining.some(x=>x.player)){remaining[0].player=true;picked.delete(remaining[0])}preview=null;if(rerender)render()};
   if(studioTab==='Characters')renderRoster(panes.Characters,{state:rosterUI,storage:window.localStorage,field,checkbox,render,report,host,templates,draft,control,verify,ensureClean,
-    loadParty:next=>{loadSetup(next.config,next.control);notice='Saved lineup copied into encounter draft. Registry unchanged.';render()},
-    fieldMember:(registry,id)=>{const next=fieldCharacter(registry,id,draft);draft.actors.push(next.actors.at(-1));preview=null;notice='Character fielded as a separate combat snapshot.';render()},
+    loadParty:next=>{loadSetup(next.config,next.control,{},true);personas={};for(const a of draft.actors.filter(a=>a.side==='ALLY')){const c=rosterUI.doc?.characters.find(c=>c.id===a.id);if(c?.persona)personas[a.id]=copy(c.persona);}notice='Saved lineup copied into encounter draft. Registry unchanged.';render()},
+    fieldMember:(registry,id)=>{const next=fieldCharacter(registry,id,draft);draft.actors.push(next.actors.at(-1));const c=registry.characters.find(c=>c.id===id);if(c?.persona)personas[id]=copy(c.persona);else delete personas[id];preview=null;notice='Character fielded as a separate combat snapshot.';render()},
     withdrawMember,
     clearMembers:()=>{for(const a of draft.actors.filter(a=>a.side==='ALLY'))withdrawMember(a.id,false);notice='Fielded party cleared. Saved characters unchanged.';render()},
     setPrimary:id=>{const a=getAlly(id);draft.actors.forEach(x=>x.player=x===a);picked.delete(a);preview=null;render()},
@@ -189,7 +191,7 @@ export function createEditor(host,origin,callbacks){
     setRow:(id,v)=>{getAlly(id).row=v;preview=null;render()},
     setCompanion:(id,v)=>{const a=getAlly(id);v?picked.add(a):picked.delete(a);render()}
   });
-  const rosterEditing=!!(rosterUI.char||rosterUI.party);
+  const rosterEditing=!!(rosterUI.char||rosterUI.party||rosterUI.busy);
   if(!rosterEditing)panes.Characters.append(profile);
   for(const side of ['ALLY','ENEMY']){
    const group=el('section','sc-editor-group'),head=el('div','sc-editor-toolbar');const units=draft.actors.filter(a=>a.side===side);
@@ -240,12 +242,12 @@ export function createEditor(host,origin,callbacks){
   }
   const transfer=el('details','sc-details');transfer.open=jsonOpen;transfer.addEventListener('toggle',()=>jsonOpen=transfer.open);transfer.append(el('summary','','Import / export encounter JSON'));
   const box=el('textarea','sc-edit-json');box.rows=12;box.value=transferRaw;box.addEventListener('input',()=>transferRaw=box.value);box.setAttribute('aria-label','Encounter JSON');
-  transfer.append(box,btn('Export draft',()=>{try{verify();box.value=transferRaw=JSON.stringify(draft,null,2);report('Copy the JSON to reuse this encounter.')}catch(e){report(e.message)}}),btn('Import JSON',()=>{try{const next=parseConfig(box.value);if(!globalThis.window?.confirm('Replace editor draft with this JSON?'))return;draft=next;preview=null;clearRoster();notice='JSON imported.';render()}catch(e){report(e.message)}}));panes.JSON.append(transfer);
+  transfer.append(box,btn('Export draft',()=>{try{verify();box.value=transferRaw=JSON.stringify(draft,null,2);report('Copy the JSON to reuse this encounter.')}catch(e){report(e.message)}}),btn('Import JSON',()=>{try{const next=parseConfig(box.value);if(!globalThis.window?.confirm('Replace editor draft with this JSON?'))return;draft=next;preview=null;scene={};personas={};clearRoster();notice='JSON imported.';render()}catch(e){report(e.message)}}));panes.JSON.append(transfer);
   message=el('p','sc-notice',notice);message.hidden=!notice;host.append(message);
   const footer=el('div','sc-editor-toolbar sc-studio-footer');footer.hidden=studioTab==='Characters'&&rosterEditing;
   footer.append(btn('Validate draft',()=>{try{const s=verify().state();report('Valid · '+s.actors.length+' actors · First turn: '+s.next+' ('+s.nextController+')')}catch(e){report(e.message)}}),btn('Start encounter',()=>{
    try{if(rosterEditing)throw new Error('Save or cancel the open roster edit before starting an encounter.');verify();const confirmed=!origin.existing||globalThis.window?.confirm('Replace the current encounter and discard its combat checkpoints? Chat messages will remain.');if(!confirmed)return;
-    const result=callbacks.start({...origin,scenario:'CUSTOM',config:copy(draft),...control(),confirm:true});if(!result.ok)throw new Error(result.message);callbacks.done();
+    const result=callbacks.start({...origin,scenario:'CUSTOM',config:copy(draft),...control(),scene:validateScene(scene),personas:currentPersonas(),confirm:true});if(!result.ok)throw new Error(result.message);callbacks.done();
    }catch(e){report(e.message)}
   },'sc-primary'));host.append(footer);
  }

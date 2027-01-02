@@ -72,7 +72,7 @@ export function abilityHelp(b){
  return lines.join('\n');
 }
 export function actorHelp(a){
- const lines=[];
+ const lines=['ID: '+a.id];
  for(const [k,v] of Object.entries(statInfo)){
   const key=k.toLowerCase(),base=a[key];if(base===undefined)continue;
   const eff=a.effectiveStats?.[key];lines.push(k+' '+base+(eff!==undefined&&eff!==base?' (effective '+eff+')':'')+' — '+v);
